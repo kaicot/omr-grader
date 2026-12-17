@@ -487,7 +487,10 @@ def test_score_and_final_books_explain_the_colors_on_a_legend_sheet(tmp_path, wr
         "노랑 (문항 분석)",
         "노랑 (판독 근거)",
         "전원",
+        "회색 글씨",
     ]
+    assert "미응시" in rows[6][1]
+    assert legend.cell(7, 1).font.color.rgb == "FF808080"
     assert all(term in rows[0][1] for term in ("오답", "무응답", "중복 표기"))
     assert "확인 필요" in rows[1][1] and "채점하지 않" in rows[1][1]
     assert [_painted(legend, row) for row in range(1, 7)] == [

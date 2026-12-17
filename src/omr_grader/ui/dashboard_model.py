@@ -283,7 +283,13 @@ class DashboardTableModel(QAbstractTableModel):
 
     def _rebuild(self) -> None:
         shown = [item for item in self._entries if self._matches(item)]
-        shown.sort(key=self._sort_key, reverse=self._sort_order == Qt.SortOrder.DescendingOrder)
+        # The check box column has one useful order, checked exams first and then the newest
+        # grading, whichever way its header was clicked.
+        reverse = (
+            self._sort_column == COLUMN_SELECTION
+            or self._sort_order == Qt.SortOrder.DescendingOrder
+        )
+        shown.sort(key=self._sort_key, reverse=reverse)
         self.beginResetModel()
         self._visible = tuple(shown)
         self.endResetModel()
@@ -299,17 +305,33 @@ class DashboardTableModel(QAbstractTableModel):
         )
 
     def _sort_key(self, item: DashboardIndexEntry) -> Any:
+        # Ties, and the columns without their own order, fall back to the grading time.  The
+        # session ID is random, so it must never decide the order.
+        graded = _graded_order(item)
+        if self._sort_column == COLUMN_SELECTION:
+            return (item.session_id in self._checked_ids, *graded)
         if self._sort_column == COLUMN_EXAM_NAME:
-            return korean_search_key(item.exam_name)
+            return (korean_search_key(item.exam_name), *graded)
         if self._sort_column == COLUMN_STATUS:
-            return status_text(item)
-        if self._sort_column == COLUMN_GRADED_AT:
-            return item.graded_at or ""
+            return (status_text(item), *graded)
         if self._sort_column == COLUMN_PARTICIPANTS:
-            return item.participant_count
+            return (item.participant_count, *graded)
         if self._sort_column == COLUMN_AVERAGE:
-            return Decimal(item.average_score) if item.average_score is not None else Decimal("-1")
-        return item.session_id
+            average = (
+                Decimal(item.average_score) if item.average_score is not None else Decimal("-1")
+            )
+            return (average, *graded)
+        return graded
+
+
+def _graded_order(item: DashboardIndexEntry) -> tuple[str, str, str]:
+    """Latest grading time, then creation time, then the folder name.
+
+    Newest first puts exams not graded yet at the bottom, the newest of them first.  The
+    creation time comes from the exam's record: a folder renamed in Explorer loses its
+    ``<yymmdd>_<HHMMSS>_`` prefix.
+    """
+    return (item.graded_at or "", item.created_at or "", item.display_folder)
 
 
 __all__ = ["HEADERS", "DashboardSelection", "DashboardTableModel", "korean_search_key"]

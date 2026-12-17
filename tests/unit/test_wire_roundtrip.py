@@ -258,6 +258,8 @@ def expected_wire(instance: Any) -> dict[str, object]:
                     "highest_score": None,
                     "lowest_score": None,
                     "needs_review_count": 0,
+                    # 4.7.0: orders exams not graded yet; the index is a rebuilt cache.
+                    "created_at": None,
                 }
             ],
         },

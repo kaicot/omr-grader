@@ -26,6 +26,7 @@ from omr_grader.application.detail_presenter import (
     DetailSaveResult,
     DetailStudentDisplay,
 )
+from omr_grader.domain.attendance import attendance
 from omr_grader.domain.score_average import display_average
 from omr_grader.ui.detail_model import DetailTableModel, needs_id_check
 from omr_grader.ui.omr_graphics_view import OmrGraphicsView
@@ -200,16 +201,39 @@ class DetailPage(QWidget):
         if display is None:
             self.title_label.setText("상세 결과")
             self.summary_label.setText("요약: 표시할 결과가 없습니다.")
+            self.summary_label.setToolTip("")
             self._restore_selection((), None)
         else:
             self.title_label.setText(f"{display.exam_name} 상세 결과")
             x = display.summary
             roster_ids = frozenset(student_id for student_id, _ in display.roster)
             to_check = sum(needs_id_check(student, roster_ids) for student in display.students)
+            result = attendance(
+                display.attendance_roster,
+                (
+                    (student.student_id, student.fixed_from is not None)
+                    for student in display.students
+                ),
+                failed_pages=display.failed_pages,
+            )
+            absent = result.absent
             self.summary_label.setText(
                 f"요약: 총원 {x.student_count}명 | 평균 {display_average(x.average_score)}점 | "
                 f"최고점 {x.high_score}점 | 최저점 {x.low_score}점"
                 + (f" | 학번 확인 필요 {to_check}명 (주황색 행)" if to_check else "")
+                + (f" | 미응시 {len(absent)}명" if absent else "")
+            )
+            self.summary_label.setToolTip(
+                "미응시: 명단에 있지만 답안지가 없는 학생입니다. 결과 엑셀에서 이름순 자리에 회색"
+                " 빈 행으로 적힙니다."
+                + (
+                    f" 누구 것인지 확인 안 된 답안지가 {result.unresolved_sheets}장 있어 그 학생의"
+                    " 것일 수 있습니다(주황색 행, 같은 학번 중복, 인식 실패)."
+                    if result.unresolved_sheets
+                    else ""
+                )
+                if absent
+                else ""
             )
             self._restore_selection(display.students, selected_id)
 

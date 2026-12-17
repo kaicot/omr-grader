@@ -141,6 +141,36 @@ def test_a_book_saved_over_by_excel_is_kept_as_the_users_copy_on_regrade(exam):
     assert not (folder / f"{book.stem}_사용자수정본_사용자수정본.xlsx").exists()
 
 
+def test_a_copied_program_folder_regrades_without_false_user_copies(exam):
+    # Copying the program folder (Explorer, backup tools) ends every hard link but keeps the
+    # bytes; such books are the program's own and must not be kept as the user's edits.
+    folder = exam.folder
+    for _ in range(2):
+        assert isinstance(exam.regrade(), Ok)
+    for child in folder.iterdir():
+        if child.is_file() and child.suffix == ".xlsx":
+            copy = child.with_suffix(".copy")
+            shutil.copyfile(child, copy)
+            os.replace(copy, child)
+            assert child.stat().st_nlink == 1
+
+    for _ in range(2):
+        assert isinstance(exam.regrade(), Ok)
+        assert not list(folder.glob("*사용자수정본*"))
+    assert os.path.samefile(_book(folder), _current_generation(folder) / _book(folder).name)
+
+
+def test_the_grading_time_follows_the_latest_regrade(exam):
+    first = _active(exam.store).entries[0]
+    assert first.graded_at is not None and first.created_at is not None
+
+    assert isinstance(exam.regrade(), Ok)
+
+    again = _active(exam.store).entries[0]
+    assert again.graded_at is not None and again.graded_at > first.graded_at
+    assert again.created_at == first.created_at
+
+
 def test_missing_lock_folder_is_rebuilt_so_exams_list_and_delete(exam):
     shutil.rmtree(exam.store.root / ".locks")
 

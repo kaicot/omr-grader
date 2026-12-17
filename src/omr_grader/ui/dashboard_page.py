@@ -249,6 +249,11 @@ class DashboardPage(QWidget):
         self.table.setSelectionMode(QTableView.SelectionMode.SingleSelection)
         self.model.modelReset.connect(self._install_row_actions)
         self.model.dataChanged.connect(lambda *_: self._refresh_state())
+        # Turning sorting on re-sorts by the header's indicator, which starts on column 0
+        # (the check boxes); point it at the newest grading time first.
+        self.table.horizontalHeader().setSortIndicator(
+            COLUMN_GRADED_AT, Qt.SortOrder.DescendingOrder
+        )
         self.table.setSortingEnabled(True)
         self.table.clicked.connect(self._toggle_clicked_row)
         self.table.doubleClicked.connect(self._open_detail)

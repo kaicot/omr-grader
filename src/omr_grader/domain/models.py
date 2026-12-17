@@ -1277,11 +1277,15 @@ class DashboardIndexEntry(_Wire):
     highest_score: str | None
     lowest_score: str | None
     needs_review_count: int
+    # When the exam was made (scanned or imported); orders exams not graded yet.
+    created_at: str | None = None
 
     def __post_init__(self) -> None:
         _enum(self.exam_term, ExamTerm)
         _enum(self.state, SessionState)
         _session_id(self.session_id)
+        if self.created_at is not None:
+            _timestamp(self.created_at)
         _int(self.revision, minimum=1)
         _text(self.generation_id, "generation_id")
         _sha(self.manifest_sha256)

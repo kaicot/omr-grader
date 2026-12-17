@@ -77,6 +77,7 @@ def project_dashboard_entry(
                 highest,
                 lowest,
                 lease.manifest.summary.manual_review,
+                record.created_at,
             )
         )
     except (OSError, ValueError, TypeError, json.JSONDecodeError):

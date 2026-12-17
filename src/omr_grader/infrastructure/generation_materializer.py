@@ -25,6 +25,7 @@ from omr_grader.application.dto import (
     ScoreSet,
     StudentIdFixView,
 )
+from omr_grader.domain.attendance import attendance_roster
 from omr_grader.domain.corrections import (
     CorrectionState,
     project_correction_state,
@@ -448,6 +449,8 @@ class GenerationMaterializer:
                 names_by_student_id=names,
                 evidence_by_work_item=evidence,
                 id_notes=id_notes,
+                roster=attendance_roster(roster),
+                failed_pages=len(_array(combined, "failures")),
             )
         else:
             output = write_score_book(
@@ -463,6 +466,8 @@ class GenerationMaterializer:
                 names_by_student_id=names,
                 evidence_by_work_item=evidence,
                 id_notes=id_notes,
+                roster=attendance_roster(roster),
+                failed_pages=len(_array(combined, "failures")),
             )
         _validate_xlsx(output)
         request.token.write_bytes(output.name, output.read_bytes())

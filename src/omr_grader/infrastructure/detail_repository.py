@@ -18,6 +18,7 @@ from omr_grader.application.dto import (
     SnapshotRequest,
 )
 from omr_grader.application.ports import CommittedSnapshotLease, InternalSessionCoordinator
+from omr_grader.domain.attendance import attendance_roster
 from omr_grader.domain.corrections import (
     CorrectionState,
     project_correction_state,
@@ -558,22 +559,42 @@ class DetailRepository:
 
     def read_roster(self, handle_id: str) -> Result[tuple[tuple[str, str], ...]]:
         """The exam's roster as (student ID, name) pairs, for finding a student by name."""
+        rosters = self.read_rosters(handle_id)
+        return rosters if isinstance(rosters, Err) else Ok(rosters.value[0])
+
+    def read_rosters(
+        self, handle_id: str
+    ) -> Result[tuple[tuple[tuple[str, str], ...], tuple[tuple[str, str], ...], int]]:
+        """Roster pairs for name search, the pairs that can be absent (미응시), failed pages.
+
+        Only an imported roster workbook gives absent students; see ``attendance_roster``.
+        Pages that failed recognition have no row here but may belong to an absent student.
+        """
         opened = self._opened.get(handle_id)
         if opened is None:
             return _error("DETAIL_HANDLE_INVALID", "상세 화면 핸들이 유효하지 않습니다.")
         stream = opened.lease.open_allowlisted("semantic_inputs.json")
         if isinstance(stream, Err):
-            return Ok(())
+            return Ok(((), (), 0))
         try:
             with stream.value:
                 combined = _mapping(_mapping(json.load(stream.value))["combined"])
             roster = RosterSnapshot.from_dict(_mapping(combined["roster"]))
+            failures = combined.get("failures", [])
+            failed_pages = len(failures) if isinstance(failures, list) else 0
         except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError):
-            # Only name search and the orange marks need the roster; the page opens without.
-            return Ok(())
+            # Only name search, the orange marks and 미응시 need the roster; the page opens
+            # without.
+            return Ok(((), (), 0))
         return Ok(
-            tuple(
-                (row.student_id, row.name) for row in roster.rows if row.student_id is not None
+            (
+                tuple(
+                    (row.student_id, row.name)
+                    for row in roster.rows
+                    if row.student_id is not None
+                ),
+                attendance_roster(roster),
+                failed_pages,
             )
         )
 

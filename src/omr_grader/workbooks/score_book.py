@@ -21,6 +21,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
 from omr_grader.application.dto import ScoreResult, ScoreSet
+from omr_grader.domain.attendance import absent_note, attendance
 from omr_grader.domain.enums import KeyQuestionStatus, StudentIdStatus
 from omr_grader.domain.grading import CORRECT, INCORRECT, REVIEW, question_outcomes
 from omr_grader.domain.models import (
@@ -90,6 +91,8 @@ _NO_MARK_BELOW = 0.11
 _WRONG_FILL = PatternFill(fill_type="solid", start_color="FFFFC7CE", end_color="FFFFC7CE")
 _WRONG_FONT = Font(name="Calibri", size=11, color="FF9C0006")
 _HEADER_FONT = Font(name="Calibri", size=11, bold=True)
+# Absent students (미응시) are gray rows in their name place among the students who sat.
+_ABSENT_FONT = Font(name="Calibri", size=11, color="FF808080")
 
 
 def score_filename(exam_name: str, committed_at: str) -> str:
@@ -114,12 +117,17 @@ def write_score_book(
     names_by_student_id: Mapping[str, str] | None = None,
     evidence_by_work_item: Mapping[str, Sequence[CellEvidence]] | None = None,
     id_notes: Mapping[str, str] | None = None,
+    roster: Sequence[tuple[str, str]] = (),
+    failed_pages: int = 0,
 ) -> Path:
     """Write the exact score projection to a generation-owned path.
 
     ``manifest_sha256`` identifies the immutable source generation, never the
     manifest that will later include this projection.  ``evidence_by_work_item`` is the
     automatic recognition evidence for the 판독 근거 sheet; imported rows have none.
+    ``roster`` holds the (student ID, name) pairs of an imported roster; its students without
+    an answer sheet are listed as 미응시 in their name place.  ``failed_pages`` counts pages that
+    failed recognition, which may belong to such a student.
     """
     return _write(
         destination,
@@ -135,6 +143,8 @@ def write_score_book(
         evidence_by_work_item=evidence_by_work_item or {},
         finalized_at=None,
         id_notes=id_notes or {},
+        roster=roster,
+        failed_pages=failed_pages,
     )
 
 
@@ -152,6 +162,8 @@ def write_final_book(
     names_by_student_id: Mapping[str, str] | None = None,
     evidence_by_work_item: Mapping[str, Sequence[CellEvidence]] | None = None,
     id_notes: Mapping[str, str] | None = None,
+    roster: Sequence[tuple[str, str]] = (),
+    failed_pages: int = 0,
 ) -> Path:
     """Write the exact final projection to a generation-owned path.
 
@@ -172,6 +184,8 @@ def write_final_book(
         evidence_by_work_item=evidence_by_work_item or {},
         finalized_at=committed_at,
         id_notes=id_notes or {},
+        roster=roster,
+        failed_pages=failed_pages,
     )
 
 
@@ -190,6 +204,8 @@ def _write(
     evidence_by_work_item: Mapping[str, Sequence[CellEvidence]],
     finalized_at: str | None,
     id_notes: Mapping[str, str] | None = None,
+    roster: Sequence[tuple[str, str]] = (),
+    failed_pages: int = 0,
 ) -> Path:
     if not isinstance(key, AnswerKeySnapshot) or not isinstance(scores, ScoreSet):
         raise TypeError("key and scores must be committed snapshots")
@@ -224,7 +240,33 @@ def _write(
     chosen_sheet.append(headers)
     outcome_sheet.append(headers)
     outcomes_by_student: list[tuple[str, ...]] = []
-    for serial, response in enumerate(ordered, 1):
+    absence = attendance(
+        roster,
+        (
+            (_shown_student_id(response), response.work_item_id in (id_notes or {}))
+            for response in ordered
+        ),
+        failed_pages=failed_pages,
+    )
+    absent_note_text = absent_note(absence)
+    width = len(headers)
+    note_column = headers.index("비고") + 1
+    serial = 0
+    for row in _with_absent(ordered, absence.absent, names_by_student_id):
+        if not isinstance(row, EffectiveResponse):
+            # An absent student keeps their place in name order: 학번, 이름 and 비고 only.
+            # 순번 stays blank so the last number is still the head count.
+            student_id, name = row
+            values: list[object] = [None] * width
+            values[_SCORE_HEAD.index("학번")] = _display_text(student_id)
+            values[_SCORE_HEAD.index("이름")] = _display_text(name)
+            values[note_column - 1] = absent_note_text
+            for sheet in (chosen_sheet, outcome_sheet):
+                sheet.append(values)
+                _paint_absent(sheet, sheet.max_row, width)
+            continue
+        response = row
+        serial += 1
         score = scores_by_work_item[response.work_item_id]
         student_id = _shown_student_id(response)
         name = names_by_student_id.get(student_id, "") if student_id else ""
@@ -252,8 +294,8 @@ def _write(
         shown = outcomes[:questions]
         chosen_sheet.append([*head, *chosen, *tail])
         outcome_sheet.append([*head, *(_display_text(value) for value in shown), *tail])
-        _mark_outcomes(chosen_sheet, serial + 1, shown)
-        _mark_outcomes(outcome_sheet, serial + 1, shown)
+        _mark_outcomes(chosen_sheet, chosen_sheet.max_row, shown)
+        _mark_outcomes(outcome_sheet, outcome_sheet.max_row, shown)
     style_header_row(chosen_sheet, _FREEZE_PANES)
     style_header_row(outcome_sheet, _FREEZE_PANES)
     _write_item_analysis(workbook, ordered, outcomes_by_student, key, scores_by_work_item)
@@ -585,6 +627,31 @@ def _mark_outcomes(sheet: Worksheet, row: int, outcomes: Sequence[str]) -> None:
         mark_review(sheet.cell(row, _TOTAL_COLUMN))
 
 
+def _with_absent(
+    ordered: Sequence[EffectiveResponse],
+    absent: Sequence[tuple[str, str]],
+    names_by_student_id: Mapping[str, str],
+) -> list[EffectiveResponse | tuple[str, str]]:
+    """The answer sheets in book order with each absent student slotted into its name place.
+
+    Sheets keep exactly the order of ``student_order`` (순번 and image names follow it).
+    """
+    keyed: list[tuple[tuple[bool, str, bool, str, int], EffectiveResponse | tuple[str, str]]] = []
+    for position, response in enumerate(ordered):
+        student_id = _shown_student_id(response)
+        name = names_by_student_id.get(student_id, "") if student_id else ""
+        keyed.append(((not name, name, not student_id, student_id, position), response))
+    for student_id, name in absent:
+        keyed.append(((not name, name, False, student_id, -1), (student_id, name)))
+    keyed.sort(key=lambda item: item[0])
+    return [row for _, row in keyed]
+
+
+def _paint_absent(sheet: Worksheet, row: int, width: int) -> None:
+    for column in range(1, width + 1):
+        sheet.cell(row, column).font = _ABSENT_FONT
+
+
 def _write_legend(workbook: Workbook) -> None:
     """Explain the colors and special cells on a small extra sheet."""
     sheet = workbook.create_sheet("색 설명")
@@ -605,6 +672,14 @@ def _write_legend(workbook: Workbook) -> None:
     )
     sheet.append(["노랑 (판독 근거)", f"{_EVIDENCE_NOTE}. 0.10 미만이면 노랑, 학번·답을 직접 확인"])
     sheet.append(["전원", "정답표의 '전원' = 모든 학생 정답 처리"])
+    sheet.append(
+        [
+            "회색 글씨",
+            "미응시: 명단에 있지만 답안지가 없는 학생 (이름순 자리에 빈 행, 순번·총점·석차 없음,"
+            " 평균·석차·문항 분석에서 제외)",
+        ]
+    )
+    sheet.cell(sheet.max_row, 1).font = _ABSENT_FONT
     _mark_wrong(sheet.cell(1, 1))
     for row in (2, 4, 5):
         mark_review(sheet.cell(row, 1))

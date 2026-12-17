@@ -637,10 +637,11 @@ def run(
                 )
                 for row in rows
             )
-            roster = detail_repository.read_roster(handle.handle_id)
-            if isinstance(roster, Err):
+            rosters = detail_repository.read_rosters(handle.handle_id)
+            if isinstance(rosters, Err):
                 detail_repository.close_detail(handle.handle_id)
-                return roster
+                return rosters
+            roster, absent_candidates, failed_pages = rosters.value
             display = DetailPageDisplay(
                 session_id,
                 revision,
@@ -653,8 +654,10 @@ def run(
                 ),
                 students,
                 handle.handle_id,
-                roster.value,
+                roster,
                 write_enabled and entry.state in {SessionState.RECOGNIZED, SessionState.GRADED},
+                absent_candidates,
+                failed_pages,
             )
             displays[handle.handle_id] = display
             detail_answer_keys[handle.handle_id] = answer_key

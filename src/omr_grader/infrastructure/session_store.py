@@ -734,11 +734,14 @@ def _publish_result_books(
     """
     shown = _shown_books(generation)
     generations = session / "generations"
-    ours = {
-        book.name: book
+    # Every generation keeps its own book under the same name, so all of them count: a copied
+    # program folder has no hard links left, and its books match an earlier generation's.
+    ours = tuple(
+        book
         for directory in (generations.iterdir() if generations.is_dir() else ())
         for book in _generation_books(directory)
-    }
+    )
+    our_names = {book.name for book in ours}
     known: set[str] | None = None
     for child in tuple(session.iterdir()):
         if not child.is_file() or _view_book_kind(child.name) is None:
@@ -747,11 +750,11 @@ def _publish_result_books(
         if source is not None and _same_file(child, source):
             continue
         links = child.stat().st_nlink
-        if links < 2 and child.name not in ours:
+        if links < 2 and child.name not in our_names:
             continue
         if links < 2:
             if known is None:
-                known = {_sha(book) for book in ours.values()}
+                known = {_sha(book) for book in ours}
             if _sha(child) not in known:
                 if keep_user_edits:
                     continue
@@ -1762,7 +1765,11 @@ class SessionStore:
         semantic = mutation.semantic_inputs
         updated_at = _utc()
         graded_at = old.graded_at
-        if graded_at is None and mutation.target_state.value in {"graded", "finalized"}:
+        # 채점일시 is the latest grading: every regrade moves it, while finalizing, ID fixes and
+        # metadata edits keep it.
+        if mutation.operation_kind is OperationKind.REGRADE or (
+            graded_at is None and mutation.target_state.value in {"graded", "finalized"}
+        ):
             graded_at = updated_at
         record = SessionRecord(
             1,

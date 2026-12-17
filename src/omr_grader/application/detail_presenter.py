@@ -136,6 +136,10 @@ class DetailPageDisplay:
     roster: tuple[tuple[str, str], ...] = ()
     # Whether this exam's student IDs may be fixed (scanned or graded, write access).
     id_fixable: bool = False
+    # (student ID, name) pairs of an imported roster workbook, the students who can be absent.
+    attendance_roster: tuple[tuple[str, str], ...] = ()
+    # Pages that failed recognition: no row, but they may belong to an absent student.
+    failed_pages: int = 0
 
     def __post_init__(self) -> None:
         _text(self.session_id, "session_id")
