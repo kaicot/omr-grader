@@ -494,7 +494,8 @@ class GenerationMaterializer:
         names = roster_names(roster)
         scores = _score_rows(combined.get("scores"))
         pages = {_page_work_item_id(page): page for page in review_pages}
-        image_names = scored_image_names(responses, names)
+        # Image names carry the score book's 순번, which numbers absent students too.
+        image_names = scored_image_names(responses, names, attendance_roster(roster))
         snapshot = {
             "session_id": request.record.session_id,
             "revision": request.record.revision,

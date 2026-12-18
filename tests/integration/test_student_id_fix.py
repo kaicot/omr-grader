@@ -225,8 +225,11 @@ def test_a_fix_on_a_graded_exam_reaches_every_result_and_survives_regrading(
     )
     # The meant student has no sheet again: a 미응시 row in its name place (가람 sorts
     # first), with a warning while the misread sheet matches nobody on the roster.
-    assert [scores.cell(2, column).value for column in (1, 2, 4)] == [None, MEANT, None]
+    assert [scores.cell(2, column).value for column in (1, 2, 4)] == [1, MEANT, None]
     assert scores.cell(2, scores.max_column).value == "미응시(누구 것인지 확인 안 된 답안지 1장 있음)"
+    # The images are renamed to the new 순번; none keeps the number it had before.
+    images = sorted(path.name for path in (school.folder(session_id) / "02채점결과이미지").iterdir())
+    assert [name[:4] for name in images] == ["002_", "003_"]
 
 
 def test_a_fix_before_grading_rewrites_the_response_book(school: _School) -> None:
@@ -322,7 +325,7 @@ def test_a_duplicate_is_allowed_and_flagged_until_resolved(school: _School) -> N
     assert {item.student_id_status for item in shown} == {StudentIdStatus.DUPLICATE}
     scores = _score_book(school, session_id)["채점결과"]
     # 가람 has no sheet and keeps its name place (row 2); both 나래 sheets follow.
-    assert scores.cell(2, 2).value == MEANT and scores.cell(2, 1).value is None
+    assert scores.cell(2, 2).value == MEANT and scores.cell(2, 1).value == 1
     assert {scores.cell(row, scores.max_column).value for row in (3, 4)} >= {"중복확인필요"}
     resolved = school.fix(session_id, fixed.value.revision, sheet, MEANT)
     assert isinstance(resolved, Ok)

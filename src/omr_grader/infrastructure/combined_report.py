@@ -30,6 +30,7 @@ from omr_grader.workbooks.combined_score_book import (
     build_combined_score_book,
     summarize_combined_scores,
 )
+from omr_grader.workbooks.score_book import book_serials
 from omr_grader.workbooks.subject_config import (
     SubjectConfig,
     parse_subject_config,
@@ -152,7 +153,10 @@ def load_part_scores(
                 ),
             )
         )
-    # The part's own score book lists by name in 가나다 order, then by student ID.
+    # The part's own score book lists by name in 가나다 order, then by student ID, and its
+    # 순번 numbers absent students too; the 확인 필요 sheet points at that 순번.
+    listed = attendance_roster(roster)
+    serials = book_serials(snapshot.shown_responses, names, listed)
     ordered = sorted(
         students,
         key=lambda item: (
@@ -170,13 +174,12 @@ def load_part_scores(
             student.total,
             student.earned,
             student.source_label,
-            serial,
+            serials[snapshot.shown_responses[position].work_item_id],
         )
-        for serial, (_, student) in enumerate(ordered, 1)
+        for position, student in ordered
     )
     # 미응시 follows the part's own score book: only an imported roster counts, and sheets
     # whose owner is not known yet keep a missing student under 확인 필요.
-    listed = attendance_roster(roster)
     fixed = {fix.work_item_id for fix in snapshot.id_fixes}
     unresolved = attendance(
         listed,

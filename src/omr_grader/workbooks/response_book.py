@@ -220,6 +220,7 @@ def write_effective_response_sheet(
     review_notes: bool,
     questions: int | None = None,
     id_notes: Mapping[str, str] | None = None,
+    serials: Mapping[str, int] | None = None,
 ) -> int:
     """Fill ``sheet`` in the importable 응답원본 layout from effective responses.
 
@@ -227,14 +228,17 @@ def write_effective_response_sheet(
     re-imports is held back until those yellow cells have been checked.  ``questions``
     sets the Q columns (default: the questions the answer sheets print); answers past it
     are left out, notes included.  ``id_notes`` maps a sheet whose ID was fixed to the ID it
-    read as.  Returns the number of Q columns written.
+    read as.  ``serials`` gives each sheet the 순번 of the score book, which skips the numbers
+    of absent students; by default the rows are numbered 1, 2, ....  Returns the number of Q
+    columns written.
     """
     if questions is None:
         questions = question_count(row.answers for row in rows)
     _write_header(sheet, questions)
-    for serial, row in enumerate(rows, 1):
-        output_row = serial + 1
-        _cell(sheet, output_row, 1).value = serial
+    for output_row, row in enumerate(rows, 2):
+        _cell(sheet, output_row, 1).value = (
+            output_row - 1 if serials is None else serials[row.work_item_id]
+        )
         _text(_cell(sheet, output_row, 2), row.source_label)
         _text(_cell(sheet, output_row, 3), row.student_id or "")
         _text(

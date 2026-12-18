@@ -251,13 +251,15 @@ def _write(
     absent_note_text = absent_note(absence)
     width = len(headers)
     note_column = headers.index("비고") + 1
-    serial = 0
-    for row in _with_absent(ordered, absence.absent, names_by_student_id):
+    serials: dict[str, int] = {}
+    rows = _with_absent(ordered, absence.absent, names_by_student_id)
+    for serial, row in enumerate(rows, 1):
         if not isinstance(row, EffectiveResponse):
-            # An absent student keeps their place in name order: 학번, 이름 and 비고 only.
-            # 순번 stays blank so the last number is still the head count.
+            # An absent student keeps their place in name order and its 순번, like every
+            # student on the roster: 순번, 학번, 이름 and 비고 only.
             student_id, name = row
             values: list[object] = [None] * width
+            values[_SCORE_HEAD.index("순번")] = serial
             values[_SCORE_HEAD.index("학번")] = _display_text(student_id)
             values[_SCORE_HEAD.index("이름")] = _display_text(name)
             values[note_column - 1] = absent_note_text
@@ -266,7 +268,7 @@ def _write(
                 _paint_absent(sheet, sheet.max_row, width)
             continue
         response = row
-        serial += 1
+        serials[response.work_item_id] = serial
         score = scores_by_work_item[response.work_item_id]
         student_id = _shown_student_id(response)
         name = names_by_student_id.get(student_id, "") if student_id else ""
@@ -308,8 +310,11 @@ def _write(
         review_notes=True,
         questions=questions,
         id_notes=id_notes,
+        serials=serials,
     )
-    _write_evidence(workbook, ordered, names_by_student_id, evidence_by_work_item, questions)
+    _write_evidence(
+        workbook, ordered, names_by_student_id, evidence_by_work_item, questions, serials
+    )
     _write_answer_key(workbook, key, questions)
     _write_legend(workbook)
     _set_provenance(workbook, session_id, revision, manifest_sha256)
@@ -364,12 +369,40 @@ def student_order(
     return tuple(response for _, response in ranked)
 
 
+def book_serials(
+    responses: Sequence[EffectiveResponse],
+    names_by_student_id: Mapping[str, str],
+    roster: Sequence[tuple[str, str]] = (),
+) -> dict[str, int]:
+    """The score book's 순번 by work item ID.
+
+    ``roster`` holds the (student ID, name) pairs of an imported roster: its students without
+    an answer sheet (미응시) take their own 순번 in name order, so the answer sheets' numbers
+    can skip.  Without a roster the sheets are numbered 1, 2, ... as ``student_order`` lists
+    them.
+    """
+    ordered = student_order(responses, names_by_student_id)
+    absent = attendance(roster, ((_shown_student_id(response), False) for response in ordered))
+    return {
+        row.work_item_id: serial
+        for serial, row in enumerate(_with_absent(ordered, absent.absent, names_by_student_id), 1)
+        if isinstance(row, EffectiveResponse)
+    }
+
+
 def scored_image_names(
-    responses: Sequence[EffectiveResponse], names_by_student_id: Mapping[str, str]
+    responses: Sequence[EffectiveResponse],
+    names_by_student_id: Mapping[str, str],
+    roster: Sequence[tuple[str, str]] = (),
 ) -> dict[str, str]:
-    """Scored page image file name (``<순번>_<학번>_<이름>.jpg``) by work item ID."""
+    """Scored page image file name (``<순번>_<학번>_<이름>.jpg``) by work item ID.
+
+    The 순번 is the student's 순번 in the score book; see ``book_serials``.
+    """
+    serials = book_serials(responses, names_by_student_id, roster)
     names: dict[str, str] = {}
-    for serial, response in enumerate(student_order(responses, names_by_student_id), 1):
+    for response in student_order(responses, names_by_student_id):
+        serial = serials[response.work_item_id]
         student_id = _shown_student_id(response)
         name = names_by_student_id.get(student_id, "") if student_id else ""
         names[response.work_item_id] = scored_image_filename(serial, student_id, name)
@@ -583,11 +616,13 @@ def _write_evidence(
     names_by_student_id: Mapping[str, str],
     evidence_by_work_item: Mapping[str, Sequence[CellEvidence]],
     questions: int,
+    serials: Mapping[str, int],
 ) -> None:
     """Per student and question, how far the darkest choice leads the second darkest."""
     sheet = workbook.create_sheet(_EVIDENCE_SHEET_NAME)
     sheet.append([*_EVIDENCE_HEAD, *question_headers(questions), _EVIDENCE_NOTE])
-    for serial, response in enumerate(ordered, 1):
+    for output_row, response in enumerate(ordered, 2):
+        serial = serials[response.work_item_id]
         student_id = _shown_student_id(response)
         name = names_by_student_id.get(student_id, "") if student_id else ""
         margins = answer_margins(evidence_by_work_item.get(response.work_item_id, ()))
@@ -600,7 +635,7 @@ def _write_evidence(
         for question, (darkest, lead) in margins.items():
             if question > questions:
                 continue
-            cell = sheet.cell(serial + 1, 3 + question)
+            cell = sheet.cell(output_row, 3 + question)
             cell.number_format = "0.00"
             if darkest >= _NO_MARK_BELOW and round(lead, 2) < _MARGIN_WATCH:
                 mark_review(cell)
@@ -634,7 +669,7 @@ def _with_absent(
 ) -> list[EffectiveResponse | tuple[str, str]]:
     """The answer sheets in book order with each absent student slotted into its name place.
 
-    Sheets keep exactly the order of ``student_order`` (순번 and image names follow it).
+    Sheets keep exactly the order of ``student_order``; every row takes the next 순번.
     """
     keyed: list[tuple[tuple[bool, str, bool, str, int], EffectiveResponse | tuple[str, str]]] = []
     for position, response in enumerate(ordered):
@@ -709,6 +744,7 @@ def _correction_label(target: str) -> str:
 __all__ = [
     "answer_margins",
     "book_question_count",
+    "book_serials",
     "final_filename",
     "score_filename",
     "scored_image_names",

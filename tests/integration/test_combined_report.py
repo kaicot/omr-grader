@@ -300,3 +300,10 @@ def test_a_missing_student_stays_확인_필요_while_a_part_has_an_unread_sheet(
     )
     # The off-roster sheet itself is missing from part 1, which has no such roster student.
     assert rows["20260009"]["비고"] == "확인 필요: 파트1 기록 없음 (학번 확인)"
+    # 순번 is the part book's: absent 나래 takes 2, so the unnamed sheet is 3, not 2.
+    loaded = load_part_scores(workshop.coordinator, part2, "파트2")
+    assert isinstance(loaded, Ok)
+    assert {row.student_id: row.part_order for row in loaded.value.rows} == {
+        "20260001": 1,
+        "20260009": 3,
+    }

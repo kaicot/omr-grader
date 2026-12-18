@@ -25,7 +25,7 @@ from omr_grader.infrastructure.detail_repository import DetailRepository
 from omr_grader.infrastructure.grading_runtime import ResponseImportCommitCoordinator
 from omr_grader.infrastructure.session_store import SessionStore
 from omr_grader.workbooks.schemas import RESPONSE_SHEET_NAME
-from omr_grader.workbooks.score_book import write_score_book
+from omr_grader.workbooks.score_book import book_serials, scored_image_names, write_score_book
 from tests.integration import test_student_id_fix as _id_fix
 from tests.integration.test_score_workbook import _scoring_key, _student
 from tests.integration.test_student_id_fix import (
@@ -60,15 +60,15 @@ def test_a_student_without_a_sheet_keeps_a_gray_row_in_name_order_until_a_fix_fi
         note = sheet.max_column
         # 가람 (absent) comes before 나래 in name order; the unnamed sheet goes last.
         assert _ids(sheet) == [MEANT, OTHER, MISREAD]
-        # 순번, 총점 and 석차 stay blank: the last number is still the head count.
+        # Every roster student takes a 순번; 총점 and 석차 stay blank.
         assert [sheet.cell(2, column).value for column in (1, 2, 3, 4, 5)] == [
-            None,
+            1,
             MEANT,
             NAMES[MEANT],
             None,
             None,
         ]
-        assert [sheet.cell(row, 1).value for row in (3, 4)] == [1, 2]
+        assert [sheet.cell(row, 1).value for row in (3, 4)] == [2, 3]
         assert all(sheet.cell(2, column).value is None for column in range(6, note))
         # The misread sheet matches nobody yet, so the note asks for an ID check first.
         assert sheet.cell(2, note).value == WARNING
@@ -77,6 +77,12 @@ def test_a_student_without_a_sheet_keeps_a_gray_row_in_name_order_until_a_fix_fi
     # Sheets that can start a new exam or explain a reading never list an absent student.
     assert MEANT not in _ids(book[RESPONSE_SHEET_NAME], 3)
     assert MEANT not in _ids(book["판독 근거"])
+    # Each answer sheet keeps the 순번 it has on 채점결과 in every sheet and image name.
+    for title in (RESPONSE_SHEET_NAME, "판독 근거"):
+        assert [book[title].cell(row, 1).value for row in (2, 3)] == [2, 3]
+    images = sorted(path.name for path in (school.folder(session_id) / "02채점결과이미지").iterdir())
+    assert [name[:4] for name in images] == ["002_", "003_"]
+    assert images[0].startswith(f"002_{OTHER}_")
     assert book["문항 분석"].cell(2, 4).value == 2  # 응시자 수
 
     repository = DetailRepository(school.coordinator)
@@ -139,6 +145,10 @@ def test_an_exam_started_from_a_response_book_has_no_absent_students(
     )
     assert isinstance(imported, Ok)
     imported_id = imported.value.session_id
+    # The copied 응답원본 skips 1, absent 가람's 순번, and still imports.
+    assert [
+        load_workbook(copy)[RESPONSE_SHEET_NAME].cell(row, 1).value for row in (2, 3)
+    ] == [2, 3]
     revision = school.grade(imported_id, imported.value.revision)
     fixed = school.fix(imported_id, revision, _misread_sheet(school, imported_id, revision), MEANT)
     assert isinstance(fixed, Ok)
@@ -203,5 +213,20 @@ def test_an_absent_student_in_the_middle_leaves_a_blank_row_there(tmp_path: Path
     for title in ("채점결과", "결과OX"):
         sheet = load_workbook(path)[title]
         assert [sheet.cell(row, 3).value for row in (2, 3, 4)] == ["가람", "나래", "다솜"]
-        assert [sheet.cell(row, 1).value for row in (2, 3, 4)] == [1, None, 2]
+        assert [sheet.cell(row, 1).value for row in (2, 3, 4)] == [1, 2, 3]
         assert sheet.cell(3, 4).value is None and sheet.cell(3, sheet.max_column).value == "미응시"
+    # Sheets without the absent row keep each student's 순번; so do the image names.
+    responses = load_workbook(path)[RESPONSE_SHEET_NAME]
+    assert [responses.cell(row, 1).value for row in (2, 3)] == [1, 3]
+    assert book_serials(sat, dict(roster), roster) == {"w2": 1, "w1": 3}
+    names = scored_image_names(sat, dict(roster), roster)
+    assert names["w2"].startswith("001_20260001_") and names["w1"].startswith("003_20260003_")
+
+
+def test_without_a_roster_the_numbers_do_not_skip() -> None:
+    sat = (_student("w1", "20260003", {}), _student("w2", "20260001", {}))
+    names = {"20260001": "가람", "20260002": "나래", "20260003": "다솜"}
+    assert book_serials(sat, names) == {"w2": 1, "w1": 2}
+    # Everyone on the roster sat: nothing to skip either.
+    everyone = (("20260001", "가람"), ("20260003", "다솜"))
+    assert book_serials(sat, names, everyone) == {"w2": 1, "w1": 2}
