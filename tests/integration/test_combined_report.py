@@ -13,6 +13,7 @@ from omr_grader.application.grading_use_case import GradingUseCase
 from omr_grader.bootstrap import bootstrap
 from omr_grader.domain.enums import ExamTerm
 from omr_grader.domain.errors import Err, Ok
+from omr_grader.infrastructure import generation_materializer
 from omr_grader.infrastructure.combined_report import (
     export_combined_report,
     load_part_scores,
@@ -306,4 +307,28 @@ def test_a_missing_student_stays_확인_필요_while_a_part_has_an_unread_sheet(
     assert {row.student_id: row.part_order for row in loaded.value.rows} == {
         "20260001": 1,
         "20260009": 3,
+    }
+
+
+def test_a_part_graded_before_481_keeps_the_numbers_its_book_shows(tmp_path, monkeypatch):
+    # Before 4.8.1 the score book and image names numbered only the answer sheets.
+    old_names = generation_materializer.scored_image_names
+    monkeypatch.setattr(
+        generation_materializer,
+        "scored_image_names",
+        lambda responses, names, roster=(): old_names(responses, names),
+    )
+    workshop = _Workshop(tmp_path)
+    part2 = workshop.graded_session(
+        "졸업고사 2교시", [("20260001", 40), ("20260009", 50)], roster=ROSTER[:2]
+    )
+    monkeypatch.undo()
+
+    loaded = load_part_scores(workshop.coordinator, part2, "파트2")
+
+    assert isinstance(loaded, Ok)
+    # The 학번 확인 필요 sheet points at 002, the image the folder still has.
+    assert {row.student_id: row.part_order for row in loaded.value.rows} == {
+        "20260001": 1,
+        "20260009": 2,
     }

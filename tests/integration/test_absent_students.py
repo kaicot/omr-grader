@@ -150,6 +150,8 @@ def test_an_exam_started_from_a_response_book_has_no_absent_students(
         load_workbook(copy)[RESPONSE_SHEET_NAME].cell(row, 1).value for row in (2, 3)
     ] == [2, 3]
     revision = school.grade(imported_id, imported.value.revision)
+    # Graded without a roster of its own, it numbers its sheets from 1 again.
+    assert [_score_book(school, imported_id)["채점결과"].cell(row, 1).value for row in (2, 3)] == [1, 2]
     fixed = school.fix(imported_id, revision, _misread_sheet(school, imported_id, revision), MEANT)
     assert isinstance(fixed, Ok)
 

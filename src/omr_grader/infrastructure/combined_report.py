@@ -10,19 +10,21 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import tempfile
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 
 from omr_grader.application.dto import SnapshotRequest
+from omr_grader.application.ports import CommittedSnapshotLease
 from omr_grader.domain.attendance import attendance, attendance_roster, roster_names
 from omr_grader.domain.enums import KeyQuestionStatus, SessionState, SnapshotPurpose
 from omr_grader.domain.errors import Err, ErrorInfo, Ok, Result
 from omr_grader.domain.grading import CORRECT, REVIEW, question_outcomes
 from omr_grader.domain.models import RosterSnapshot, SessionRecord
 from omr_grader.infrastructure.grading_runtime import CommittedGradingSnapshotReader
-from omr_grader.infrastructure.result_layout import result_base_name
+from omr_grader.infrastructure.result_layout import SCORE_IMAGE_DIR, result_base_name
 from omr_grader.infrastructure.session_store import SessionCommitCoordinator
 from omr_grader.workbooks.combined_score_book import (
     PartScores,
@@ -67,11 +69,40 @@ def _object(value: object) -> dict[str, object]:
     return value
 
 
+_IMAGE_SERIAL = re.compile(rf"^{re.escape(SCORE_IMAGE_DIR)}/(\d+)_")
+
+
+def _committed_serials(lease: CommittedSnapshotLease) -> dict[str, int]:
+    """The 순번 each sheet's scored image name carries, by work item ID; empty if unknown.
+
+    An exam graded before 4.8.1 numbered only the answer sheets.  Its book and image names
+    keep those numbers until it is graded again, so they are read rather than recomputed.
+    """
+    stream = lease.open_allowlisted("detail_index.json")
+    if isinstance(stream, Err):
+        return {}
+    try:
+        with stream.value:
+            items = _object(json.load(stream.value)).get("work_items")
+    except (OSError, TypeError, ValueError, json.JSONDecodeError):
+        return {}
+    serials: dict[str, int] = {}
+    for item in items if isinstance(items, list) else ():
+        if not isinstance(item, dict):
+            return {}
+        image = item.get("image_path")
+        found = _IMAGE_SERIAL.match(image) if isinstance(image, str) else None
+        if found is None or not isinstance(item.get("work_item_id"), str):
+            return {}
+        serials[item["work_item_id"]] = int(found.group(1))
+    return serials
+
+
 def _read_session(
     coordinator: SessionCommitCoordinator, session_id: str
-) -> Result[tuple[SessionRecord, RosterSnapshot, int, int]]:
-    """The current revision's session record, roster, revision and number of pages that
-    failed recognition, read from its pinned generation."""
+) -> Result[tuple[SessionRecord, RosterSnapshot, int, int, dict[str, int]]]:
+    """The current revision's session record, roster, revision, number of pages that
+    failed recognition and the 순번 its scored images carry, read from its pinned generation."""
     opened = coordinator.open_committed_snapshot(
         SnapshotRequest(session_id, None, SnapshotPurpose.DETAIL)
     )
@@ -90,7 +121,9 @@ def _read_session(
         failed_pages = len(failures) if isinstance(failures, list) else 0
         if record.session_id != session_id or record.revision != lease.snapshot_ref.revision:
             raise ValueError("canonical session does not match pinned snapshot")
-        return Ok((record, roster, lease.snapshot_ref.revision, failed_pages))
+        return Ok(
+            (record, roster, lease.snapshot_ref.revision, failed_pages, _committed_serials(lease))
+        )
     except (OSError, TypeError, ValueError, KeyError, json.JSONDecodeError):
         return _fail("시험 기록이 손상되어 읽을 수 없습니다.")
     finally:
@@ -104,7 +137,7 @@ def load_part_scores(
     session = _read_session(coordinator, session_id)
     if isinstance(session, Err):
         return session
-    record, roster, revision, failed_pages = session.value
+    record, roster, revision, failed_pages, committed_serials = session.value
     if record.state not in (SessionState.GRADED, SessionState.FINALIZED):
         return _fail(f"채점하지 않은 시험이 있습니다: {record.exam_name}")
     read = CommittedGradingSnapshotReader(coordinator).read_grading_snapshot(session_id, revision)
@@ -157,6 +190,8 @@ def load_part_scores(
     # 순번 numbers absent students too; the 확인 필요 sheet points at that 순번.
     listed = attendance_roster(roster)
     serials = book_serials(snapshot.shown_responses, names, listed)
+    if set(committed_serials) == set(serials):
+        serials = committed_serials
     ordered = sorted(
         students,
         key=lambda item: (
