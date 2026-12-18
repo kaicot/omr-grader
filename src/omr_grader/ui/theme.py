@@ -321,7 +321,9 @@ def stylesheet_for(theme: Theme | str) -> str:
             border: 1px solid {values["sidebar_muted"]}; border-radius: 6px; padding: 4px 8px;
         }}
         QPushButton#updateDownloadButton, QPushButton#backupNowButton {{ font-weight: 700; }}
-        QLabel#dashboardSpaceWarning {{ color: {values["warning"]}; font-weight: 600; }}
+        QLabel#dashboardSpaceWarning, QLabel#rosterWarning {{
+            color: {values["warning"]}; font-weight: 600;
+        }}
         QLabel#sidebarCredit {{
             background: transparent; color: {values["sidebar_muted"]}; font-size: 11px;
         }}
@@ -397,12 +399,11 @@ def stylesheet_for(theme: Theme | str) -> str:
         QPushButton#detailBackButton:hover {{
             border-color: {values["primary"]}; background: {values["window"]};
         }}
-        QPushButton#freshResponseButton, QPushButton#scanRunButton, QPushButton#scanNextStepButton,
+        QPushButton#scanRunButton, QPushButton#scanNextStepButton,
         QPushButton#primaryActionButton {{
             background: {values["primary"]}; color: #FFFFFF;
             border-color: {values["primary"]};
         }}
-        QPushButton#freshResponseButton:hover:enabled,
         QPushButton#scanRunButton:hover:enabled, QPushButton#scanNextStepButton:hover:enabled,
         QPushButton#primaryActionButton:hover:enabled {{
             background: {values["primary_hover"]}; color: #FFFFFF;

@@ -16,6 +16,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from omr_grader.application.dto import SnapshotRequest
+from omr_grader.domain.attendance import attendance, attendance_roster, roster_names
 from omr_grader.domain.enums import KeyQuestionStatus, SessionState, SnapshotPurpose
 from omr_grader.domain.errors import Err, ErrorInfo, Ok, Result
 from omr_grader.domain.grading import CORRECT, REVIEW, question_outcomes
@@ -43,6 +44,7 @@ class CombinedReportSummary:
     complete: int
     needs_review: int
     unreadable: int
+    absent: int = 0
 
 
 def _fail(reason: str, field: str | None = None) -> Err:
@@ -66,8 +68,9 @@ def _object(value: object) -> dict[str, object]:
 
 def _read_session(
     coordinator: SessionCommitCoordinator, session_id: str
-) -> Result[tuple[SessionRecord, RosterSnapshot, int]]:
-    """The current revision's session record and roster, read from its pinned generation."""
+) -> Result[tuple[SessionRecord, RosterSnapshot, int, int]]:
+    """The current revision's session record, roster, revision and number of pages that
+    failed recognition, read from its pinned generation."""
     opened = coordinator.open_committed_snapshot(
         SnapshotRequest(session_id, None, SnapshotPurpose.DETAIL)
     )
@@ -82,9 +85,11 @@ def _read_session(
             combined = _object(_object(json.load(stream.value)).get("combined"))
         record = SessionRecord.from_dict(_object(combined["session"]))
         roster = RosterSnapshot.from_dict(_object(combined["roster"]))
+        failures = combined.get("failures", [])
+        failed_pages = len(failures) if isinstance(failures, list) else 0
         if record.session_id != session_id or record.revision != lease.snapshot_ref.revision:
             raise ValueError("canonical session does not match pinned snapshot")
-        return Ok((record, roster, lease.snapshot_ref.revision))
+        return Ok((record, roster, lease.snapshot_ref.revision, failed_pages))
     except (OSError, TypeError, ValueError, KeyError, json.JSONDecodeError):
         return _fail("시험 기록이 손상되어 읽을 수 없습니다.")
     finally:
@@ -98,7 +103,7 @@ def load_part_scores(
     session = _read_session(coordinator, session_id)
     if isinstance(session, Err):
         return session
-    record, roster, revision = session.value
+    record, roster, revision, failed_pages = session.value
     if record.state not in (SessionState.GRADED, SessionState.FINALIZED):
         return _fail(f"채점하지 않은 시험이 있습니다: {record.exam_name}")
     read = CommittedGradingSnapshotReader(coordinator).read_grading_snapshot(session_id, revision)
@@ -106,7 +111,7 @@ def load_part_scores(
         return _fail(f"채점 기록을 읽을 수 없습니다: {record.exam_name}")
     snapshot = read.value
     key = snapshot.answer_key
-    names = {row.student_id: row.name for row in roster.rows if row.student_id is not None}
+    names = roster_names(roster)
     committed = (
         {row.work_item_id: row.score for row in snapshot.scores.rows}
         if snapshot.scores is not None
@@ -169,6 +174,18 @@ def load_part_scores(
         )
         for serial, (_, student) in enumerate(ordered, 1)
     )
+    # 미응시 follows the part's own score book: only an imported roster counts, and sheets
+    # whose owner is not known yet keep a missing student under 확인 필요.
+    listed = attendance_roster(roster)
+    fixed = {fix.work_item_id for fix in snapshot.id_fixes}
+    unresolved = attendance(
+        listed,
+        (
+            (response.student_id or "", response.work_item_id in fixed)
+            for response in snapshot.shown_responses
+        ),
+        failed_pages=failed_pages,
+    ).unresolved_sheets
     return Ok(
         PartScores(
             label,
@@ -177,6 +194,8 @@ def load_part_scores(
             record.graded_at,
             question_points,
             rows,
+            tuple(roster_names(roster).items()) if listed else (),
+            unresolved,
         )
     )
 
@@ -249,7 +268,12 @@ def export_combined_report(
                 Path(temporary_name).unlink(missing_ok=True)
     return Ok(
         CombinedReportSummary(
-            str(target), counts.students, counts.complete, counts.needs_review, counts.unreadable
+            str(target),
+            counts.students,
+            counts.complete,
+            counts.needs_review,
+            counts.unreadable,
+            counts.absent,
         )
     )
 

@@ -290,6 +290,12 @@ class DashboardTableModel(QAbstractTableModel):
             or self._sort_order == Qt.SortOrder.DescendingOrder
         )
         shown.sort(key=self._sort_key, reverse=reverse)
+        if self._sort_column == COLUMN_GRADED_AT and not reverse:
+            # Oldest grading first still keeps the exams not graded yet at the bottom, the
+            # newest of them first, as in the default order.
+            graded = [item for item in shown if item.graded_at is not None]
+            waiting = [item for item in shown if item.graded_at is None]
+            shown = graded + waiting[::-1]
         self.beginResetModel()
         self._visible = tuple(shown)
         self.endResetModel()

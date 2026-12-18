@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from dataclasses import replace
 from decimal import Decimal
 
 import openpyxl
@@ -539,3 +540,80 @@ def test_text_that_looks_like_a_formula_is_stored_as_text():
     book = openpyxl.load_workbook(io.BytesIO(data))
     assert book["합산결과"]["C2"].data_type == "s"
     assert not str(book["합산결과"]["C2"].value).startswith("=")
+
+
+_GRAY = "FF808080"
+_ROSTER = (("20260001", "가람"), ("20260002", "나래"), ("20260003", "다솜"))
+
+
+def _absent_parts() -> tuple[PartScores, PartScores]:
+    # 나래 (the middle of the roster) sat part 1 only; 다솜 sat neither part.
+    first = _part(
+        "파트1",
+        (
+            _student("20260001", "가람", set(range(1, 9)), 1),
+            _student("20260002", "나래", set(range(1, 7)), 2),
+        ),
+    )
+    second = _part("파트2", (_student("20260001", "가람", set(range(1, 6)), 1),))
+    return replace(first, roster=_ROSTER), replace(second, roster=_ROSTER)
+
+
+def test_absent_students_keep_their_name_place_in_gray_without_a_serial():
+    book = _book(_absent_parts())
+
+    rows = _table(book)
+
+    assert [row["이름"] for row in rows] == ["가람", "나래", "다솜"]
+    assert [row["순번"] for row in rows] == [1, 2, 3]
+    assert [row["비고"] for row in rows] == [None, "파트2 미응시", "미응시"]
+    assert rows[1]["파트1 점수"] == 6 and rows[1]["총점"] is None
+    assert rows[1]["통합 석차"] is None
+    sheet = book["합산결과"]
+    for line in (3, 4):
+        assert {cell.font.color.rgb for cell in sheet[line]} == {_GRAY}
+        assert all(cell.fill.fill_type is None for cell in sheet[line])
+    counts = summarize_combined_scores(_absent_parts())
+    assert (counts.students, counts.complete, counts.needs_review, counts.absent) == (3, 1, 0, 2)
+
+
+def test_absent_students_are_left_out_of_the_subject_verdicts_and_averages():
+    config = SubjectConfig(
+        (Subject("가", (SubjectRange(1, 1, 10), SubjectRange(2, 1, 10))),),
+        PassCriteria(total_percent=Decimal(50)),
+    )
+    book = _book(_absent_parts(), config)
+
+    sheet = book["과목별 합격"]
+    lines = [[cell.value for cell in sheet[line]] for line in (4, 5, 6)]
+    assert [line[2] for line in lines] == ["가람", "나래", "다솜"]
+    # 가람 13 of 20: passes the 50% total.  The absent rows have no score and no verdict.
+    assert lines[0][0] == 1 and lines[0][6] == "합격"
+    # Like 합산결과, this sheet numbers every student, absent ones too.
+    assert [line[0] for line in lines] == [1, 2, 3]
+    assert lines[1][1] == "20260002" and lines[1][3:7] == [None, None, None, None]
+    assert lines[1][-1] == "파트2 미응시" and lines[2][-1] == "미응시"
+    assert {cell.font.color.rgb for cell in sheet[5]} == {_GRAY}
+    footer = [[cell.value for cell in row] for row in sheet.iter_rows(min_row=8, max_row=10)]
+    assert footer[0][0] == "과목 통과 인원" and footer[0][6] == 1
+    assert footer[1][0] == "과목 평균" and footer[1][3] == 13
+    notes = [row[0] for row in sheet.iter_rows(min_row=11, values_only=True) if row[0]]
+    assert any("회색 = 미응시" in note for note in notes)
+
+
+def test_a_missing_student_still_needs_a_check_while_the_part_has_unknown_sheets():
+    first, second = _absent_parts()
+    rows = _table(_book((first, replace(second, unresolved_sheets=2))))
+
+    assert rows[1]["비고"] == "확인 필요: 파트2 미응시(누구 것인지 확인 안 된 답안지 2장 있음)"
+    assert rows[2]["비고"] == (
+        "확인 필요: 파트2 미응시(누구 것인지 확인 안 된 답안지 2장 있음), 파트1 미응시"
+    )
+
+
+def test_without_a_roster_a_missing_part_is_still_an_id_check():
+    first, second = _absent_parts()
+    rows = _table(_book((replace(first, roster=()), replace(second, roster=()))))
+
+    assert [row["이름"] for row in rows] == ["가람", "나래"]
+    assert rows[1]["비고"] == "확인 필요: 파트2 기록 없음 (학번 확인)"

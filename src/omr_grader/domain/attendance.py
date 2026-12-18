@@ -36,6 +36,15 @@ def attendance_roster(roster: RosterSnapshot) -> tuple[tuple[str, str], ...]:
     return tuple((row.student_id, row.name) for row in roster.rows if row.student_id is not None)
 
 
+def roster_names(roster: RosterSnapshot) -> dict[str, str]:
+    """Name per student ID on the roster; a repeated ID keeps the name of its first row."""
+    names: dict[str, str] = {}
+    for row in roster.rows:
+        if row.student_id is not None:
+            names.setdefault(row.student_id, row.name)
+    return names
+
+
 def attendance(
     roster: Iterable[tuple[str, str]],
     sheets: Iterable[tuple[str, bool]],
@@ -77,4 +86,4 @@ def absent_note(result: Attendance) -> str:
     return "미응시"
 
 
-__all__ = ["NO_ATTENDANCE", "Attendance", "absent_note", "attendance", "attendance_roster"]
+__all__ = ["NO_ATTENDANCE", "Attendance", "absent_note", "attendance", "attendance_roster", "roster_names"]

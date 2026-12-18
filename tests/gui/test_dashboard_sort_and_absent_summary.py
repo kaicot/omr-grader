@@ -68,8 +68,11 @@ def test_the_exam_list_opens_newest_graded_first_and_ungraded_exams_last(qtbot) 
     # Reloading keeps the order, and other columns still sort on a header click.
     page.set_entries(tuple(reversed(_ENTRIES)))
     assert _order(page) == ["session-c", "session-e", "session-a", "session-d", "session-b"]
+    # Oldest grading first keeps the exams not graded yet at the bottom, newest first.
     page.table.sortByColumn(COLUMN_GRADED_AT, Qt.SortOrder.AscendingOrder)
-    assert _order(page) == ["session-b", "session-d", "session-a", "session-e", "session-c"]
+    assert _order(page) == ["session-a", "session-e", "session-c", "session-d", "session-b"]
+    page.table.sortByColumn(COLUMN_GRADED_AT, Qt.SortOrder.DescendingOrder)
+    assert _order(page) == ["session-c", "session-e", "session-a", "session-d", "session-b"]
 
 
 def test_sorting_by_the_check_box_column_is_never_random(qtbot) -> None:

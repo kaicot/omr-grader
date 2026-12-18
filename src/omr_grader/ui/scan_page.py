@@ -144,6 +144,7 @@ class ScanPage(QWidget):
     source_browse_requested = Signal(object)
     source_changed = Signal(object)
     roster_browse_requested = Signal(object)
+    roster_chosen = Signal(str)
     profile_browse_requested = Signal()
     profile_import_requested = Signal(object)
     profile_drop_requested = Signal(object)
@@ -264,6 +265,11 @@ class ScanPage(QWidget):
         roster_header.addStretch()
         roster_header.addWidget(self.sample_roster_button)
         roster_layout.addLayout(roster_header)
+        self.roster_warning = QLabel(roster_card)
+        self.roster_warning.setObjectName("rosterWarning")
+        self.roster_warning.setWordWrap(True)
+        self.roster_warning.hide()
+        roster_layout.addWidget(self.roster_warning)
         self.roster_widget = ImportDropWidget(ImportKind.ROSTER, roster_card)
         self.roster_widget.setObjectName("rosterImportWidget")
         _compact_drop_zone(self.roster_widget)
@@ -488,6 +494,7 @@ class ScanPage(QWidget):
             raise ValueError("roster_path must be a non-empty string or None")
         self._roster_path = roster_path
         if roster_path is None:
+            self.set_roster_warning(None)
             self.roster_widget.clear()
             self.roster_status.setText("명단이 없으면 이름은 ‘미등록’으로 표시됩니다.")
         else:
@@ -497,6 +504,7 @@ class ScanPage(QWidget):
                 self.roster_status.setToolTip(roster_path)
             else:
                 self._roster_path = None
+                self.set_roster_warning(None)
                 self.roster_status.setText("명단 파일 형식을 확인하세요.")
         self._update_gating()
 
@@ -519,6 +527,11 @@ class ScanPage(QWidget):
 
     def set_source_picker_cancelled(self) -> None:
         self.source_widget.set_picker_cancelled()
+
+    def set_roster_warning(self, text: str | None) -> None:
+        """Show a warning about the chosen roster, or hide it with None."""
+        self.roster_warning.setText(text or "")
+        self.roster_warning.setVisible(bool(text))
 
     def set_roster_picker_cancelled(self) -> None:
         self.roster_widget.set_picker_cancelled()
@@ -835,6 +848,8 @@ class ScanPage(QWidget):
         self._roster_path = selection.paths[0]
         self.roster_status.setText("명단 선택됨")
         self.roster_status.setToolTip(self._roster_path)
+        self.set_roster_warning(None)
+        self.roster_chosen.emit(self._roster_path)
 
     def _profile_browse_requested(self, _: ImportKind) -> None:
         if not self._busy:
@@ -910,6 +925,7 @@ class ScanPage(QWidget):
         self._roster_path = None
         self.source_widget.clear()
         self.roster_widget.clear()
+        self.set_roster_warning(None)
         self.profile_widget.clear()
         self.sensitivity_slider.setValue(self._default_sensitivity)
         if self._default_profile_name is not None:
@@ -1044,3 +1060,21 @@ class ScanPage(QWidget):
     def _emit_cancel_request(self) -> None:
         if self._busy and self._cancellable:
             self.cancel_requested.emit(self._operation_id)
+
+
+def duplicate_rows_text(groups: tuple[tuple[int, ...], ...]) -> str | None:
+    """'명단에 같은 학번이 있습니다: 5행과 12행' for rows sharing a student ID, or None."""
+    if not groups:
+        return None
+    shown = ", ".join(_rows_text(group) for group in groups[:3])
+    more = f" 외 {len(groups) - 3}건" if len(groups) > 3 else ""
+    return (
+        f"명단에 같은 학번이 있습니다: {shown}{more}. "
+        "그대로 쓰면 처음 행의 이름을 씁니다. 명단을 고쳐 다시 고르세요."
+    )
+
+
+def _rows_text(rows: tuple[int, ...]) -> str:
+    if len(rows) == 2:
+        return f"{rows[0]}행과 {rows[1]}행"
+    return " · ".join(f"{row}행" for row in rows)

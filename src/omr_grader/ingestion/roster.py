@@ -130,6 +130,32 @@ def _serial_or_id_text(cell: object, field: str) -> Result[str]:
     return _cell_text(cell, field)
 
 
+def duplicate_id_rows(path: str) -> tuple[tuple[int, ...], ...]:
+    """Workbook row numbers that share a student ID, one group per ID, in row order.
+
+    A quick read-only check while a roster is being chosen.  A roster that cannot be read gives
+    no groups: the scan itself reports why it cannot use the file.
+    """
+    try:
+        workbook = load_workbook(path, read_only=True, data_only=False, keep_links=False)
+        try:
+            sheet_name = workbook.sheetnames[0] if workbook.sheetnames else None
+        finally:
+            workbook.close()
+        if sheet_name is None:
+            return ()
+        imported = import_roster(path, sheet_name)
+    except Exception:  # noqa: BLE001 - untrusted input; the scan reports roster errors
+        return ()
+    if isinstance(imported, Err):
+        return ()
+    groups: dict[str, list[int]] = {}
+    for entry in imported.value.rows:
+        if entry.student_id is not None and RosterRowStatus.DUPLICATE_ID.value in entry.issues:
+            groups.setdefault(entry.student_id, []).append(entry.source_row_number)
+    return tuple(sorted(tuple(sorted(rows)) for rows in groups.values()))
+
+
 def import_roster(path: str, sheet_name: str) -> Result[RosterSnapshot]:
     """Read a roster as immutable source data; invalid workbooks are never normalized."""
     package = _read_package(path)

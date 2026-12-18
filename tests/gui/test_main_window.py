@@ -403,7 +403,9 @@ def test_theme_keeps_shell_surfaces_and_standard_actions_opaque(qtbot) -> None:
 
     assert "QFrame#sidebar QLabel" in stylesheet
     assert "QFrame#topBar QLabel" in stylesheet
-    assert "QPushButton#freshResponseButton:hover:enabled" in stylesheet
+    # '응답 엑셀로 시작' is a plain secondary action like '초기화 / 재설정', not blue (4.8.0).
+    assert "QPushButton#freshResponseButton:hover" in stylesheet
+    assert "QPushButton#freshResponseButton:hover:enabled" not in stylesheet
     assert "QPushButton#scanRunButton:hover:enabled" in stylesheet
     for object_name in (
         "sampleAnswerKeyButton",

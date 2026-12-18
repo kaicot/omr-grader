@@ -28,6 +28,7 @@ from omr_grader.application.dto import (
 )
 from omr_grader.application.ports import ScanUseCase as ScanUseCasePort
 from omr_grader.application.scan_use_case import ScanUseCase
+from omr_grader.domain.attendance import roster_names
 from omr_grader.domain.corrections import project_effective_responses
 from omr_grader.domain.enums import (
     AnswerKeySnapshotKind,
@@ -407,7 +408,7 @@ class ScanRuntime:
                 "revision": 1,
                 "generation_id": generation_id,
             }
-            names = {row.student_id: row.name for row in roster.rows if row.student_id is not None}
+            names = roster_names(roster)
             detail_index: list[dict[str, object]] = []
             pages_by_id = {page.page_ref.work_item_id: page for page in automatic_pages}
             for response in canonical_responses:

@@ -25,7 +25,7 @@ from omr_grader.application.dto import (
     ScoreSet,
     StudentIdFixView,
 )
-from omr_grader.domain.attendance import attendance_roster
+from omr_grader.domain.attendance import attendance_roster, roster_names
 from omr_grader.domain.corrections import (
     CorrectionState,
     project_correction_state,
@@ -381,7 +381,7 @@ class GenerationMaterializer:
             EffectiveResponse.from_dict(_mapping(value)) for value in _array(combined, "responses")
         )
         roster = RosterSnapshot.from_dict(_object(combined, "roster"))
-        names = {row.student_id: row.name for row in roster.rows if row.student_id is not None}
+        names = roster_names(roster)
         for relative in (
             response_filename(request.record.exam_name, request.record.created_at),
             "responses.xlsx",
@@ -413,7 +413,7 @@ class GenerationMaterializer:
             EffectiveResponse.from_dict(_mapping(value)) for value in _array(combined, "responses")
         )
         roster = RosterSnapshot.from_dict(_object(combined, "roster"))
-        names = {row.student_id: row.name for row in roster.rows if row.student_id is not None}
+        names = roster_names(roster)
         response_output = request.token.path(
             response_filename(request.record.exam_name, request.record.created_at)
         )
@@ -491,7 +491,7 @@ class GenerationMaterializer:
             EffectiveResponse.from_dict(_mapping(value)) for value in _array(combined, "responses")
         )
         roster = RosterSnapshot.from_dict(_object(combined, "roster"))
-        names = {row.student_id: row.name for row in roster.rows if row.student_id is not None}
+        names = roster_names(roster)
         scores = _score_rows(combined.get("scores"))
         pages = {_page_work_item_id(page): page for page in review_pages}
         image_names = scored_image_names(responses, names)

@@ -18,7 +18,7 @@ from omr_grader.application.dto import (
     SnapshotRequest,
 )
 from omr_grader.application.ports import CommittedSnapshotLease, InternalSessionCoordinator
-from omr_grader.domain.attendance import attendance_roster
+from omr_grader.domain.attendance import attendance_roster, roster_names
 from omr_grader.domain.corrections import (
     CorrectionState,
     project_correction_state,
@@ -588,11 +588,7 @@ class DetailRepository:
             return Ok(((), (), 0))
         return Ok(
             (
-                tuple(
-                    (row.student_id, row.name)
-                    for row in roster.rows
-                    if row.student_id is not None
-                ),
+                tuple(roster_names(roster).items()),
                 attendance_roster(roster),
                 failed_pages,
             )

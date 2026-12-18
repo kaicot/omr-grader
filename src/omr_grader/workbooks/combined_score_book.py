@@ -36,6 +36,7 @@ SUBJECT_SCORE_SHEET_NAME = "과목별 점수"
 PASS_TEXT = "합격"
 FAIL_TEXT = "불합격"
 REVIEW_TEXT = "확인 필요"
+ABSENT_TEXT = "미응시"
 TOTAL_SHORT_TEXT = "총점"
 _FREEZE_PANES = "D2"
 _NOTE_SEPARATOR = ", "
@@ -56,6 +57,8 @@ _BOLD = Font(name="Calibri", size=11, bold=True)
 _PASS_FONT = Font(name="Calibri", size=11, bold=True, color="FF006100")
 _FAIL_FONT = Font(name="Calibri", size=11, bold=True, color="FF9C0006")
 _NOTE_FONT = Font(name="Calibri", size=10, color="FF555555")
+# The gray of the per-exam score book's 미응시 rows.
+_ABSENT_FONT = Font(name="Calibri", size=11, color="FF808080")
 _CENTER = Alignment(horizontal="center", vertical="center")
 _HEADER_ALIGNMENT = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
@@ -95,6 +98,12 @@ class PartScores:
     graded_at: str | None
     question_points: tuple[Decimal | None, ...]
     rows: tuple[PartStudent, ...]
+    # (student ID, name) of the part's imported roster, a repeated ID once under its first
+    # name; empty when the part has no imported roster (started from a response workbook).
+    roster: tuple[tuple[str, str], ...] = ()
+    # Sheets of the part whose owner is not known yet (unread or off-roster IDs not fixed,
+    # shared IDs, failed pages): while any remain, a missing student may not be absent.
+    unresolved_sheets: int = 0
 
     @property
     def maximum(self) -> Decimal:
@@ -107,6 +116,7 @@ class CombinedCounts:
     complete: int
     needs_review: int
     unreadable: int
+    absent: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,10 +129,24 @@ class _Row:
     subject_points: tuple[Decimal | None, ...]
     passed: bool | None
     problems: tuple[str, ...]
+    # Parts the student is on the roster of but has no sheet in, with nothing left to check.
+    absent_parts: tuple[str, ...] = ()
 
     @property
     def complete(self) -> bool:
-        return not self.problems
+        return not self.problems and not self.absent_parts
+
+    @property
+    def absent(self) -> bool:
+        return not self.problems and bool(self.absent_parts)
+
+    @property
+    def note(self) -> str:
+        """비고: what to check, or which parts the student did not sit."""
+        absent = absent_text(self.absent_parts, len(self.part_totals))
+        if self.problems:
+            return f"확인 필요: {_NOTE_SEPARATOR.join((*self.problems, *([absent] if absent else [])))}"
+        return absent
 
 
 def _text(value: str) -> str:
@@ -202,19 +226,34 @@ def _collect(
             else:
                 grouped.setdefault(student_id, []).append(student)
         by_id.append(grouped)
-    ids = {student_id for grouped in by_id for student_id in grouped}
+    sat = {student_id for grouped in by_id for student_id in grouped}
+    listed = [dict(part.roster) for part in parts]
+    ids = sat | {student_id for names in listed for student_id in names}
     config = subjects.subjects if subjects is not None else ()
     maximum = sum((part.maximum for part in parts), Decimal(0))
     rows: list[_Row] = []
     for student_id in ids:
         found = [grouped.get(student_id, []) for grouped in by_id]
-        names = [item.name for group in found for item in group if item.name]
+        names = [item.name for group in found for item in group if item.name] + [
+            roster[student_id] for roster in listed if roster.get(student_id)
+        ]
         problems: list[str] = []
+        absent_parts: list[str] = []
         singles: list[PartStudent | None] = []
-        for part, group in zip(parts, found, strict=True):
+        for part, group, roster in zip(parts, found, listed, strict=True):
             if not group:
-                problems.append(f"{part.label} 기록 없음 (학번 확인)")
                 singles.append(None)
+                if student_id in roster and part.unresolved_sheets:
+                    problems.append(
+                        f"{part.label} 미응시(누구 것인지 확인 안 된 답안지 "
+                        f"{part.unresolved_sheets}장 있음)"
+                    )
+                elif student_id in roster or student_id not in sat:
+                    # On this part's roster, or with no sheet anywhere: the student did not
+                    # sit this part.
+                    absent_parts.append(part.label)
+                else:
+                    problems.append(f"{part.label} 기록 없음 (학번 확인)")
             elif len(group) > 1:
                 problems.append(f"{part.label} 학번 중복")
                 singles.append(None)
@@ -224,7 +263,7 @@ def _collect(
             else:
                 singles.append(group[0])
         part_totals = tuple(group[0].total if len(group) == 1 else None for group in found)
-        complete = not problems
+        complete = not problems and not absent_parts
         total = (
             sum((item.total for item in singles if item and item.total is not None), Decimal(0))
             if complete
@@ -257,6 +296,7 @@ def _collect(
                 points,
                 passed,
                 tuple(problems),
+                tuple(absent_parts),
             )
         )
     # Teachers read by name in 가나다 order, then students without a name by student ID.
@@ -272,6 +312,7 @@ def _collect(
             row.subject_points,
             row.passed,
             row.problems,
+            row.absent_parts,
         )
         for row in rows
     ]
@@ -283,7 +324,25 @@ def summarize_combined_scores(parts: Sequence[PartScores]) -> CombinedCounts:
     """How many students the combined report has and how many of them are complete."""
     rows, unreadable = _collect(parts, None)
     complete = sum(row.complete for row in rows)
-    return CombinedCounts(len(rows), complete, len(rows) - complete, len(unreadable))
+    absent = sum(row.absent for row in rows)
+    return CombinedCounts(
+        len(rows), complete, len(rows) - complete - absent, len(unreadable), absent
+    )
+
+
+def absent_text(absent_parts: Sequence[str], part_count: int) -> str:
+    """'미응시' when the student sat no part at all, '파트2 미응시' naming the parts otherwise,
+    and '' when the student sat every part."""
+    if not absent_parts:
+        return ""
+    if len(absent_parts) == part_count:
+        return ABSENT_TEXT
+    return f"{' · '.join(absent_parts)} {ABSENT_TEXT}"
+
+
+def _paint_absent(sheet: Worksheet, line: int) -> None:
+    for cell in sheet[line]:
+        cell.font = _ABSENT_FONT
 
 
 def _append(sheet: Worksheet, values: Sequence[object]) -> None:
@@ -318,8 +377,8 @@ def _write_result(
         "비고",
     ]
     _append(sheet, headers)
+    # Every student has a 순번, absent ones too: the report lists the whole class.
     for serial, row in enumerate(rows, 1):
-        note = f"확인 필요: {_NOTE_SEPARATOR.join(row.problems)}" if row.problems else ""
         verdict = None if row.passed is None else PASS_TEXT if row.passed else FAIL_TEXT
         _append(
             sheet,
@@ -332,14 +391,17 @@ def _write_result(
                 row.rank,
                 *row.subject_points,
                 *((verdict,) if show_pass else ()),
-                note,
+                row.note,
             ],
         )
-        if not row.complete:
-            for cell in sheet[serial + 1]:
+        line = sheet.max_row
+        if row.absent:
+            _paint_absent(sheet, line)
+        elif not row.complete:
+            for cell in sheet[line]:
                 mark_review(cell)
         elif show_pass and row.passed is not None:
-            _paint_verdict(sheet.cell(serial + 1, len(headers) - 1), row.passed)
+            _paint_verdict(sheet.cell(line, len(headers) - 1), row.passed)
     style_header_row(sheet, _FREEZE_PANES)
 
 
@@ -421,10 +483,10 @@ def _write_subject_results(
         first = 4
 
     complete = [row for row in rows if row.complete]
+    # Every student has a 순번, absent ones too, as on 합산결과.
     for serial, row in enumerate(rows, 1):
         line = first + serial - 1
         if not row.complete:
-            note = f"확인 필요: {_NOTE_SEPARATOR.join(row.problems)}"
             _append(
                 sheet,
                 [
@@ -433,12 +495,18 @@ def _write_subject_results(
                     row.name,
                     *(None for _ in config),
                     None,
-                    *((None, REVIEW_TEXT, None) if judged else ()),
-                    note,
+                    *((None, None if row.absent else REVIEW_TEXT, None) if judged else ()),
+                    row.note,
                 ],
             )
-            for cell in sheet[line]:
-                mark_review(cell)
+            if row.absent:
+                _paint_absent(sheet, line)
+                for column in range(1, total_column + 2 if judged else total_column + 1):
+                    if column != 3:
+                        sheet.cell(line, column).alignment = _CENTER
+            else:
+                for cell in sheet[line]:
+                    mark_review(cell)
             continue
         assert row.total is not None
         short = [
@@ -538,6 +606,7 @@ def _write_subject_results(
         )
     notes.append(
         "노랑 = 확인 필요(학번이 한 파트에만 있거나 확인할 답이 남아 점수를 매기지 않음). "
+        "회색 = 미응시(명단에 있지만 그 파트 답안지가 없음, 점수 없음). "
         "평균과 인원은 점수가 있는 학생만 셉니다."
     )
     line = footer + 3
@@ -656,6 +725,7 @@ __all__ = [
     "CombinedCounts",
     "PartScores",
     "PartStudent",
+    "absent_text",
     "build_combined_score_book",
     "summarize_combined_scores",
 ]

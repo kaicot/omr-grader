@@ -96,6 +96,7 @@ from omr_grader.infrastructure.update_check import (
     now_text,
     offer,
 )
+from omr_grader.ingestion.roster import duplicate_id_rows
 from omr_grader.resources.messages import MESSAGE_CATALOG, get_message
 from omr_grader.ui.combined_report_dialog import CombinedReportDialog
 from omr_grader.ui.dashboard_model import DashboardSelection
@@ -107,7 +108,12 @@ from omr_grader.ui.id_fix_dialog import IdFixDialog
 from omr_grader.ui.import_widgets import ImportKind, ImportSelection
 from omr_grader.ui.main_window import MainWindow
 from omr_grader.ui.profile_labels import form_label, form_summary
-from omr_grader.ui.scan_page import ScanPage, ScanPageRequest, ValidatedProfileState
+from omr_grader.ui.scan_page import (
+    ScanPage,
+    ScanPageRequest,
+    ValidatedProfileState,
+    duplicate_rows_text,
+)
 from omr_grader.ui.settings_page import (
     SettingsPage,
     SettingsPageRequest,
@@ -531,6 +537,7 @@ class AppController(QObject):
         self.scan_page.source_browse_requested.connect(self._pick_source)
         self.scan_page.source_changed.connect(self._detect_form)
         self.scan_page.roster_browse_requested.connect(self._pick_roster)
+        self.scan_page.roster_chosen.connect(self._check_roster)
         self.scan_page.sample_roster_requested.connect(self._sample_roster)
         self.grading_page.answer_key_browse_requested.connect(self._pick_answer_key)
         self.grading_page.answer_key_dropped.connect(self._validate_answer_key)
@@ -897,9 +904,11 @@ class AppController(QObject):
         lines = [f"합산 성적표를 저장했습니다.\n{destination}"]
         students = getattr(result, "students", None)
         if isinstance(students, int):
+            absent = getattr(result, "absent", 0)
             lines.append(
                 f"학생 {students}명 · 확인 필요 {getattr(result, 'needs_review', 0)}명 · "
-                f"학번 확인 필요 {getattr(result, 'unreadable', 0)}건"
+                + (f"미응시 {absent}명 · " if absent else "")
+                + f"학번 확인 필요 {getattr(result, 'unreadable', 0)}건"
             )
         self.main_window.show_result_dialog("합산 성적표", "\n".join(lines), destination)
 
@@ -2466,6 +2475,11 @@ class AppController(QObject):
             self.scan_page.set_roster_picker_cancelled()
         else:
             self.scan_page.set_roster(selection.paths[0])
+
+    def _check_roster(self, path: str) -> None:
+        # A quick read of the chosen roster: rows sharing a student ID are easy to miss and
+        # the scan would quietly use the first row's name.
+        self.scan_page.set_roster_warning(duplicate_rows_text(duplicate_id_rows(path)))
 
     def _sample_roster(self) -> None:
         if not self.write_enabled:
