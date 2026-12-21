@@ -316,8 +316,8 @@ def test_an_either_key_is_right_for_accepted_choices_alone_or_together() -> None
     assert _ring(output, 1, 1) == WHITE  # an accepted choice nobody marked is not drawn
     assert _ring(output, 2, 1) == CORRECT_COLOR and _ring(output, 2, 3) == CORRECT_COLOR
     assert _slash(output, 2) == WHITE
-    # 2 is not accepted: red rings on the marks, thin rings on every accepted choice (the thin
-    # ring is drawn over the red one where an accepted choice was marked).
+    # 2 is not accepted: it alone turns red; the marked 1 stays blue, the unmarked 3 gets a thin
+    # ring, and the slash says the question was scored wrong.
     assert _ring(output, 3, 2) == INCORRECT_COLOR
     assert _ring(output, 3, 1) == CORRECT_COLOR and _ring(output, 3, 3) == CORRECT_COLOR
     assert _slash(output, 3) == INCORRECT_COLOR

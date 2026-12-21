@@ -250,6 +250,17 @@ def render_scored_overlay(
             for choice in selected:
                 _ring(output, cells[choice], CORRECT_COLOR, thick=True)
             continue
+        if entry.status is KeyQuestionStatus.ANY:
+            # Accepted marks stay blue and only the choices outside the key turn red, so the
+            # reason the question is wrong is visible; unmarked accepted choices get thin rings.
+            for choice in selected:
+                good = choice in right
+                _ring(output, cells[choice], CORRECT_COLOR if good else INCORRECT_COLOR, thick=True)
+            for choice in right:
+                if choice not in selected:
+                    _ring(output, cells[choice], CORRECT_COLOR, thick=False)
+            _slash(output, cells[min(cells)])
+            continue
         for choice in selected:
             _ring(output, cells[choice], INCORRECT_COLOR, thick=True)
         for choice in right:

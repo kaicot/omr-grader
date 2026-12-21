@@ -23,6 +23,7 @@ from omr_grader.application.grading_use_case import GradingUseCase
 from omr_grader.domain.enums import KeyQuestionStatus, SnapshotPurpose
 from omr_grader.domain.errors import Ok
 from omr_grader.infrastructure.combined_report import load_part_scores
+from omr_grader.infrastructure.detail_repository import DetailRepository
 from omr_grader.infrastructure.grading_runtime import CommittedGradingSnapshotReader
 from omr_grader.infrastructure.session_store import SessionCommitCoordinator, SessionStore
 from omr_grader.workbooks.answer_key import ANSWER_KEY_HEADERS
@@ -92,6 +93,12 @@ def test_an_either_key_grades_through_regrade_finalize_and_backup(tmp_path):
     assert book["정답표"].cell(2, 2).value == "3 또는 4"
     assert book["문항 분석"].cell(2, 5).value == 100  # 정답률 of Q1
     assert len(list((folder / "02채점결과이미지").iterdir())) == 2
+    details = DetailRepository(workshop.coordinator)
+    opened = details.open_detail(session_id, _revision(workshop.coordinator, session_id))
+    assert isinstance(opened, Ok)
+    handle, rows = opened.value
+    assert sorted((row.score for row in rows), key=float) == ["1", "100"]
+    assert isinstance(details.close_detail(handle.handle_id), Ok)
     part = load_part_scores(workshop.coordinator, session_id, "파트1")
     assert isinstance(part, Ok)
     assert sorted((row.total for row in part.value.rows), reverse=True) == [100, 1]
