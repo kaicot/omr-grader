@@ -33,18 +33,24 @@ def test_an_unmarked_folder_gets_the_current_format(tmp_path):
 def test_an_older_format_is_raised_so_older_programs_protect_it(tmp_path):
     (tmp_path / "FORMAT.json").write_text('{"data_format": 1, "written_by": "4.4.2"}')
 
-    raised = ensure_data_format(tmp_path, "4.5.0")
+    raised = ensure_data_format(tmp_path, "4.9.0")
 
-    assert raised == Ok(DataFormat(DATA_FORMAT, "4.5.0"))
-    assert DATA_FORMAT == 2
+    assert raised == Ok(DataFormat(DATA_FORMAT, "4.9.0"))
+    assert DATA_FORMAT == 3
     assert json.loads((tmp_path / "FORMAT.json").read_text(encoding="utf-8")) == {
-        "data_format": 2,
-        "written_by": "4.5.0",
+        "data_format": 3,
+        "written_by": "4.9.0",
     }
 
 
+def test_a_format_2_folder_of_4_5_to_4_8_is_raised_to_3(tmp_path):
+    (tmp_path / "FORMAT.json").write_text('{"data_format": 2, "written_by": "4.8.1"}')
+
+    assert ensure_data_format(tmp_path, "4.9.0") == Ok(DataFormat(3, "4.9.0"))
+
+
 def test_newer_and_damaged_markers_refuse_writing(tmp_path):
-    (tmp_path / "FORMAT.json").write_text('{"data_format": 3, "written_by": "5.0.0"}')
+    (tmp_path / "FORMAT.json").write_text('{"data_format": 4, "written_by": "5.0.0"}')
     newer = ensure_data_format(tmp_path, "4.2.0")
     assert isinstance(newer, Err) and newer.errors[0].code == "DATA_FORMAT_NEWER"
     assert "5.0.0" in str(newer.errors[0].context["reason"])

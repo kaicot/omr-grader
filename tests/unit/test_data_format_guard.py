@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 
 import omr_grader.infrastructure.generation_materializer as materializer
-from omr_grader.domain.enums import OperationKind
+from omr_grader.domain.enums import KeyQuestionStatus, OperationKind
 from omr_grader.domain.id_fixes import ID_FIXES_FILE
 from omr_grader.domain.models import DATA_FORMAT_VERSION, ArchiveManifest
 from omr_grader.infrastructure.data_format import DATA_FORMAT
@@ -30,6 +30,7 @@ _OPERATIONS_BY_FORMAT = {
         "metadata_edit",
     },
     2: {"fix_student_id"},
+    3: set(),
 }
 _RECORDS_BY_FORMAT = {
     1: {
@@ -41,6 +42,13 @@ _RECORDS_BY_FORMAT = {
         "semantic_inputs.json",
     },
     2: {ID_FIXES_FILE},
+    3: set(),
+}
+# Answer-key kinds: an older program cannot grade a kind it does not know.
+_KEY_KINDS_BY_FORMAT = {
+    1: {"answer", "all", "unasked"},
+    2: set(),
+    3: {"any"},
 }
 _MESSAGE = (
     "A new kind of saved record needs DATA_FORMAT_VERSION raised (domain/models.py) and a row "
@@ -54,9 +62,16 @@ def _known(table: dict[int, set[str]]) -> set[str]:
 
 def test_folders_and_backups_share_one_format_number() -> None:
     assert DATA_FORMAT == DATA_FORMAT_VERSION
-    assert set(_OPERATIONS_BY_FORMAT) == set(_RECORDS_BY_FORMAT) == set(
-        range(1, DATA_FORMAT_VERSION + 1)
+    assert (
+        set(_OPERATIONS_BY_FORMAT)
+        == set(_RECORDS_BY_FORMAT)
+        == set(_KEY_KINDS_BY_FORMAT)
+        == set(range(1, DATA_FORMAT_VERSION + 1))
     ), _MESSAGE
+
+
+def test_every_answer_key_kind_belongs_to_a_data_format() -> None:
+    assert {kind.value for kind in KeyQuestionStatus} == _known(_KEY_KINDS_BY_FORMAT), _MESSAGE
 
 
 def test_every_operation_belongs_to_a_data_format() -> None:

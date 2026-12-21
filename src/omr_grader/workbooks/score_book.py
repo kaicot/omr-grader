@@ -494,11 +494,14 @@ def _write_answer_key(workbook: Workbook, key: AnswerKeySnapshot, questions: int
 
 
 def _key_answer_cell(entry: AnswerKeyEntry) -> int | str | None:
-    """The key's answer as this book shows it: a number, "1,3", or 전원 for everyone-correct."""
+    """The key's answer as this book shows it: a number, "1,3" (mark both), "1 또는 3" (any of
+    them), or 전원 for everyone-correct."""
     if entry.status is KeyQuestionStatus.UNASKED:
         return ""
     if entry.status is KeyQuestionStatus.ALL:
         return _EVERYONE
+    if entry.status is KeyQuestionStatus.ANY:
+        return " 또는 ".join(str(choice) for choice in entry.answer.choices)
     return _answer_cell(entry.answer.choices)
 
 
@@ -709,8 +712,15 @@ def _write_legend(workbook: Workbook) -> None:
     sheet.append(["전원", "정답표의 '전원' = 모든 학생 정답 처리"])
     sheet.append(
         [
+            "1 또는 3",
+            "정답표의 '1또는3' = 적힌 번호만 골랐으면 정답(하나든 여럿이든), 다른 번호가 섞이면 오답."
+            " '1,3'은 1번과 3번을 모두 골라야 정답",
+        ]
+    )
+    sheet.append(
+        [
             "회색 글씨",
-            "미응시: 명단에 있지만 답안지가 없는 학생 (이름순 자리에 빈 행, 순번·총점·석차 없음,"
+            "미응시: 명단에 있지만 답안지가 없는 학생 (이름순 자리에 빈 행, 순번은 있고 총점·석차 없음,"
             " 평균·석차·문항 분석에서 제외)",
         ]
     )

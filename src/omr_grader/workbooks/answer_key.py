@@ -122,13 +122,29 @@ def _canonical_points(value: object, field: str) -> Result[str]:
 
 # Ways teachers write "every student gets this question".
 _EVERYONE_CORRECT = frozenset({"0", "전체", "전원", "전원정답", "전체정답"})
+# "1또는3": any of the listed choices is right.  "13" stays "mark both".  A comma or slash is
+# refused: the score book shows "mark both" keys as "1,3", and Excel turns 1/3 into a date.
+EITHER = "또는"
+
+
+def either_text(choices: tuple[int, ...]) -> str:
+    return EITHER.join(str(choice) for choice in choices)
 
 
 def _answer(value: str, field: str) -> Result[tuple[AnswerValue, KeyQuestionStatus]]:
     if value == "":
         return Ok((AnswerValue((), AnswerStatus.UNASKED), KeyQuestionStatus.UNASKED))
-    if value.replace(" ", "") in _EVERYONE_CORRECT:
+    compact = value.replace(" ", "")
+    if compact in _EVERYONE_CORRECT:
         return Ok((AnswerValue((), AnswerStatus.ALL), KeyQuestionStatus.ALL))
+    if EITHER in compact:
+        parts = compact.split(EITHER)
+        if any(len(part) != 1 or part not in "12345" for part in parts) or len(
+            set(parts)
+        ) != len(parts):
+            return Err((_error("XLSX_ANSWER_INVALID", field),))
+        choices = tuple(sorted(int(part) for part in parts))
+        return Ok((AnswerValue(choices, AnswerStatus.MULTIPLE), KeyQuestionStatus.ANY))
     if (
         not value.isascii()
         or not value.isdigit()
@@ -265,6 +281,8 @@ def answer_key_rows(snapshot: AnswerKeySnapshot) -> tuple[tuple[int, str, Decima
             if entry.status is KeyQuestionStatus.UNASKED
             else "0"
             if entry.status is KeyQuestionStatus.ALL
+            else either_text(entry.answer.choices)
+            if entry.status is KeyQuestionStatus.ANY
             else "".join(str(choice) for choice in entry.answer.choices),
             Decimal(entry.points),
         )

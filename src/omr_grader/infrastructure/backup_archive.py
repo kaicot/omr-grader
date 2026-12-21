@@ -188,7 +188,7 @@ class BackupArchive:
                 entries.append(ArchiveEntry(path, item.media_type, item.size, item.sha256))
             archive_manifest = ArchiveManifest(
                 1,
-                # A 4.4 or older program refuses any archive format but 1.
+                # Older programs refuse a newer format (4.4: any but 1; 4.5 to 4.8: above 2).
                 DATA_FORMAT_VERSION,
                 "omr-grader",
                 manifest.created_at,

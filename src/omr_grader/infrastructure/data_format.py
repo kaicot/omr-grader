@@ -4,9 +4,10 @@ Version 4.2.0 introduced it. A folder without the marker was written by 4.0–4.
 same layout as format 1, so the marker is simply added. A folder marked with a newer format than
 this program understands is opened read-only so an older program never rewrites newer data.
 
-Format 2 (4.5.0) adds student-ID fixes, which 4.4 and older cannot read.  A format-1 folder is
-raised to format 2 when this program opens it for writing, so an older program opened on it
-afterwards protects the fixes by going read-only.
+Format 2 (4.5.0) adds student-ID fixes, which 4.4 and older cannot read.  Format 3 (4.9.0) adds
+answer keys that accept any of several choices (1또는3), which 4.8 and older cannot grade.  An
+older folder is raised to the current format when this program opens it for writing, so an older
+program opened on it afterwards protects the newer data by going read-only.
 """
 
 from __future__ import annotations

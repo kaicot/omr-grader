@@ -35,10 +35,11 @@ from .enums import (
 from .errors import ErrorInfo
 
 SCHEMA_VERSION = 1
-# The data format of Data/FORMAT.json and of .omrbak archives, raised together whenever an
-# older program would misread what this one writes (2: student-ID fixes, 4.5.0).  An older
-# program opens a newer folder read-only and refuses a newer archive.
-DATA_FORMAT_VERSION = 2
+# The data format of Data/FORMAT.json and of .omrbak archives, raised whenever an older program
+# would misread what this one writes (2: student-ID fixes, 4.5.0; 3: answer keys that accept
+# any of several choices, 4.9.0).  An older program opens a newer folder read-only and refuses
+# a newer archive.
+DATA_FORMAT_VERSION = 3
 _DIGITS = re.compile(r"^[0-9]{1,8}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$")
@@ -779,6 +780,7 @@ class AnswerKeyEntry(_Wire):
             raise ValueError("invalid answer key entry")
         expected_statuses = {
             KeyQuestionStatus.ANSWER: {AnswerStatus.NORMAL, AnswerStatus.MULTIPLE},
+            KeyQuestionStatus.ANY: {AnswerStatus.MULTIPLE},
             KeyQuestionStatus.ALL: {AnswerStatus.ALL},
             KeyQuestionStatus.UNASKED: {AnswerStatus.UNASKED},
         }[self.status]

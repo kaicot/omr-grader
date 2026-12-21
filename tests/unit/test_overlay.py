@@ -301,6 +301,28 @@ def test_a_key_that_accepts_any_answer_counts_every_selection_as_correct() -> No
     assert _ring(output, 4, 2) == REVIEW_COLOR  # still waiting for a person
 
 
+def test_an_either_key_is_right_for_accepted_choices_alone_or_together() -> None:
+    either = KeyQuestionStatus.ANY
+    answers = (
+        _answer(1, (3,), NORMAL),
+        _answer(2, (1, 3), MULTIPLE),
+        _answer(3, (1, 2), MULTIPLE),
+    )
+    keys = tuple(_key(question, (1, 3), either) for question in (1, 2, 3))
+
+    output = _score(answers, keys)
+
+    assert _ring(output, 1, 3) == CORRECT_COLOR and _slash(output, 1) == WHITE
+    assert _ring(output, 1, 1) == WHITE  # an accepted choice nobody marked is not drawn
+    assert _ring(output, 2, 1) == CORRECT_COLOR and _ring(output, 2, 3) == CORRECT_COLOR
+    assert _slash(output, 2) == WHITE
+    # 2 is not accepted: red rings on the marks, thin rings on every accepted choice (the thin
+    # ring is drawn over the red one where an accepted choice was marked).
+    assert _ring(output, 3, 2) == INCORRECT_COLOR
+    assert _ring(output, 3, 1) == CORRECT_COLOR and _ring(output, 3, 3) == CORRECT_COLOR
+    assert _slash(output, 3) == INCORRECT_COLOR
+
+
 def test_unasked_questions_and_unkeyed_questions_are_left_clean() -> None:
     answers = (
         _answer(1, (2,), NORMAL),  # the key does not ask this question

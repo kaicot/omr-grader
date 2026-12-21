@@ -116,7 +116,10 @@ class AnswerKeySnapshotKind(StrEnum):
 
 
 class KeyQuestionStatus(StrEnum):
+    # ANSWER: mark exactly the listed choices (13 = both 1 and 3).
     ANSWER = "answer"
+    # ANY: mark only listed choices, one or more of them (1또는3); data format 3.
+    ANY = "any"
     ALL = "all"
     UNASKED = "unasked"
 

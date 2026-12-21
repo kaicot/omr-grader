@@ -72,6 +72,8 @@ class AnswerKeyValidationDisplay:
     unasked_count: int
     total_points: str
     errors: tuple[str, ...]
+    # Questions where any of several choices is right (1또는3).
+    either_count: int = 0
 
     def __post_init__(self) -> None:
         for name in ("source_path", "sheet_name", "source_name"):
@@ -84,6 +86,8 @@ class AnswerKeyValidationDisplay:
             raise ValueError("question_count must be nonnegative")
         if type(self.unasked_count) is not int or self.unasked_count < 0:
             raise ValueError("unasked_count must be nonnegative")
+        if type(self.either_count) is not int or self.either_count < 0:
+            raise ValueError("either_count must be nonnegative")
         if not isinstance(self.total_points, str):
             raise TypeError("total_points must be str")
         if not all(isinstance(error, str) and error for error in self.errors):
@@ -173,6 +177,7 @@ class GradingPresenter:
                 unasked,
                 GradingPresenter._decimal_text(total),
                 errors,
+                sum(entry.status is KeyQuestionStatus.ANY for entry in graded),
             )
         return GradingPresenter.errors(tuple(result))
 
@@ -209,7 +214,10 @@ class GradingPresenter:
             "XLSX_CELL_TYPE": "문항번호는 정수이고 정답은 문자, 배점은 숫자여야 합니다.",
             "XLSX_QUESTION_INVALID": "문항번호는 1~100 사이의 중복되지 않은 정수여야 합니다.",
             "XLSX_QUESTION_DUPLICATE": "문항번호가 중복되었습니다.",
-            "XLSX_ANSWER_INVALID": "정답은 1~5, 복수 정답, 0 또는 전체만 입력할 수 있습니다.",
+            "XLSX_ANSWER_INVALID": (
+                "정답은 3처럼 한 번호, 모두 칠해야 정답이면 13, 하나만 맞아도 정답이면 1또는3,"
+                " 모두 정답이면 0 또는 전원으로 적으세요. 1,3이나 1/3처럼 쉼표 · 빗금은 쓸 수 없습니다."
+            ),
             "XLSX_POINTS_INVALID": "배점은 0 이상의 숫자여야 합니다.",
             "XLSX_UNASKED_POINTS": "미출제 문항의 배점은 0이어야 합니다.",
             "XLSX_FORMAT_INVALID": "올바른 Excel 정답표 파일이 아닙니다.",

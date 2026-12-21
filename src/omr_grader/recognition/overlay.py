@@ -243,7 +243,10 @@ def render_scored_overlay(
             for choice in right:
                 _ring(output, cells[choice], CORRECT_COLOR, thick=False)
             continue
-        if entry.status is KeyQuestionStatus.ALL or selected == right:
+        accepted = entry.status is KeyQuestionStatus.ANY and bool(selected) and set(
+            selected
+        ) <= set(right)
+        if entry.status is KeyQuestionStatus.ALL or selected == right or accepted:
             for choice in selected:
                 _ring(output, cells[choice], CORRECT_COLOR, thick=True)
             continue

@@ -277,7 +277,14 @@ class GradingPage(QWidget):
                     result.source_path,
                     result.sheet_name,
                 )
-            self.question_count_label.setText(f"{result.question_count} 문항")
+            self.question_count_label.setText(
+                f"{result.question_count} 문항"
+                + (
+                    f" (하나만 맞아도 정답 {result.either_count}문항)"
+                    if result.either_count
+                    else ""
+                )
+            )
             self.unasked_count_label.setText(f"{result.unasked_count} 문항")
             self.total_points_label.setText(f"{result.total_points} 점")
             self.error_label.setText("\n".join(f"• {error}" for error in result.errors))

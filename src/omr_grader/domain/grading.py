@@ -43,6 +43,14 @@ def question_outcomes(response: ScoreInput | object, key: object | None = None) 
             outcomes.append(REVIEW)
         elif entry.status is KeyQuestionStatus.ALL:
             outcomes.append(CORRECT)
+        elif entry.status is KeyQuestionStatus.ANY:
+            # Several choices were accepted for a flawed question: any accepted choice is right,
+            # alone or together with other accepted ones; a choice outside them is wrong.
+            outcomes.append(
+                CORRECT
+                if answer.choices and set(answer.choices) <= set(entry.answer.choices)
+                else INCORRECT
+            )
         elif answer.choices == entry.answer.choices:
             # Choice tuples are canonical sorted sets, so equality is exact-set
             # AND semantics rather than a partial-overlap test.

@@ -380,18 +380,18 @@ def test_a_backup_carries_the_fix_to_another_install(school: _School, tmp_path: 
     assert isinstance(read, Ok)
     assert {item.student_id for item in read.value.shown_responses} == {MEANT, OTHER}
 
-    # The archive says format 2, which 4.4 and older refuse; a newer one is refused here.
+    # The archive says format 3, which 4.8 and older refuse; a newer one is refused here.
     with zipfile.ZipFile(archive) as package:
         names = package.namelist()
         wrapper_name = next(name for name in names if name.endswith("archive_manifest.json"))
         wrapper = json.loads(package.read(wrapper_name))
         payloads = {name: package.read(name) for name in names}
-    assert wrapper["format_version"] == DATA_FORMAT_VERSION == 2
+    assert wrapper["format_version"] == DATA_FORMAT_VERSION == 3
     newer = tmp_path / "newer.omrbak"
     with zipfile.ZipFile(newer, "w") as package:
         for name, payload in payloads.items():
             if name == wrapper_name:
-                payload = json.dumps({**wrapper, "format_version": 3}).encode("utf-8")
+                payload = json.dumps({**wrapper, "format_version": DATA_FORMAT_VERSION + 1}).encode("utf-8")
             package.writestr(name, payload)
     refused = service.validate_backup(BackupValidateRequest(str(newer)))
     assert isinstance(refused, Err)

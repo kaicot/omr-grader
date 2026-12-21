@@ -71,7 +71,7 @@ def test_a_full_backup_restores_every_exam_into_a_new_install(
     assert made.value.profiles == len(list((folder / "Profiles").glob("*.omrtemplate"))) >= 1
     info = json.loads((folder / "backup_info.json").read_text(encoding="utf-8"))
     assert {item["session_id"] for item in info["exams"]} == {first, second}
-    assert info["data_format"] == 2
+    assert info["data_format"] == 3
     assert dict(made.value.revisions).keys() == {first, second}
     assert seen[-1] == FullBackupProgress(2, 2)
 
