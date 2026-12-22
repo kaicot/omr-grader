@@ -111,6 +111,9 @@ def _value_only(value: object) -> bool:
     return False
 
 
+_THREAD_EXIT_MS = 5000
+
+
 class _OperationWorker(QObject):
     progress = Signal(object)
     completed = Signal(object)
@@ -234,7 +237,9 @@ class WorkerBridge(QObject):
         worker.failed.connect(self._on_failure)
         worker.cancelled.connect(self._on_cancelled)
         worker.finished.connect(thread.quit)
-        thread.finished.connect(worker.deleteLater)
+        # Never worker.deleteLater here: the leaving thread would destroy a Python object, waiting
+        # for the interpreter lock with a Qt lock in hand, and could freeze the window for good.
+        # The worker goes with this bridge instead, on the window's own thread.
         thread.finished.connect(self._clear_thread)
         thread.finished.connect(thread.deleteLater)
         self._thread, self._worker = thread, worker
@@ -328,16 +333,17 @@ class WorkerBridge(QObject):
 
     @Slot()
     def _clear_thread(self) -> None:
-        try:
-            sender = self.sender()
-        except RuntimeError:
-            # Qt may delete the source thread while processing its teardown signal.
+        # Always the current thread's signal: start() refuses a second one until this one is cleared.
+        if self._thread is None:
             return
-        if sender is not self._thread:
+        # The signal is sent while the native thread is still leaving; let it go first.
+        try:
+            self._thread.wait(_THREAD_EXIT_MS)
+        except RuntimeError:
+            # The bridge was deleted with its parent, and its thread with it.
             return
         self._pending_progress = None
-        if self._thread is not None:
-            self._retired_threads.append(self._thread)
+        self._retired_threads.append(self._thread)
         if self._worker is not None:
             self._retired_workers.append(self._worker)
         self._thread = None

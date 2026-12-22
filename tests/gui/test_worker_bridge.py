@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import contextlib
 from dataclasses import dataclass
-from threading import Event
+from threading import Event, get_ident
 from time import sleep
 from types import MappingProxyType
 
 import pytest
+import shiboken6
 from PySide6.QtCore import QObject
 
 from omr_grader.application.dto import SessionCreateResult
@@ -35,6 +36,22 @@ def _threads_finish_with_the_test(qtbot, monkeypatch):
     for bridge in made:
         with contextlib.suppress(RuntimeError):  # already deleted by the test itself
             qtbot.waitUntil(lambda bridge=bridge: not bridge.active)
+
+
+def test_the_leaving_thread_destroys_nothing(qtbot):
+    """A worker destroyed by its own thread could freeze the window: it holds a Qt lock then."""
+    bridge = WorkerBridge()
+    ended: list[bool] = []
+    bridge.finished.connect(lambda: ended.append(bridge._retired_threads[-1].isFinished()))
+
+    bridge.start(lambda _cancel, _progress: "done")
+    worker, destroyed = bridge._worker, []
+    worker.destroyed.connect(lambda: destroyed.append(get_ident()))
+    qtbot.waitUntil(lambda: bool(ended))
+
+    assert ended == [True]
+    assert shiboken6.isValid(worker)
+    assert not destroyed
 
 
 def test_success_emits_one_terminal(qtbot):
