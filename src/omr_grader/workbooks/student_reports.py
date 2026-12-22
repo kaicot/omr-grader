@@ -297,7 +297,7 @@ def _subject_results(
     return tuple(
         AreaResult(
             subject.name,
-            " · ".join(dict.fromkeys(parts[item.part - 1].label for item in subject.ranges)),
+            "파트" + "·".join(dict.fromkeys(str(item.part) for item in subject.ranges)),
             earned or Decimal(0),
             maximum,
             average,

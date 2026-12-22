@@ -39,6 +39,7 @@ def test_marked_questions_are_the_yellow_ones_of_the_item_sheet(tmp_path):
         if any(cell.fill.fill_type is not None for cell in row)
     }
     rows = [row[0].value for row in book[SUMMARY_SHEET_NAME].iter_rows()]
+    assert rows[0] == "인원"
     listed = {value for value in rows[rows.index("살펴볼 문항") + 1 :] if value}
 
     assert yellow and listed == yellow

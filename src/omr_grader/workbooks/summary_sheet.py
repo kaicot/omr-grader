@@ -53,10 +53,13 @@ class SummaryInput:
 
 def write_summary_sheet(workbook: Workbook, index: int, data: SummaryInput) -> None:
     sheet = workbook.create_sheet(SUMMARY_SHEET_NAME, index)
+    started = False
 
     def head(title: str, note: str = "") -> None:
-        if sheet.max_row > 1 or sheet["A1"].value is not None:
+        nonlocal started
+        if started:
             sheet.append([])
+        started = True
         sheet.append([title, None, note or None])
         for cell in sheet[sheet.max_row]:
             cell.fill = _HEAD_FILL

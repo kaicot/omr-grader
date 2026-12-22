@@ -76,6 +76,34 @@ def test_one_exam_by_range_as_one_file_and_as_one_file_per_student(workshop, tmp
     assert "나래" in only and "가람" not in only
 
 
+def test_an_awkward_title_and_a_student_without_a_name_still_get_files(workshop, tmp_path):
+    exam = workshop.graded_session("견본", [("20260001", 100)])  # no roster, so no name
+    title = "2026/1: 중간? *최종* <a|b>\"c\"."
+    done = _export(workshop, (exam,), None, tmp_path / "each", separate=True, title=title)
+    assert isinstance(done, Ok), done
+    folder = Path(done.value.path)
+    assert folder.is_dir() and not re.search(r'[/:?*<>|"]|[. ]$', folder.name)
+    assert [path.name for path in folder.iterdir()] == ["20260001.pdf"]
+    (page,) = _pages(folder / "20260001.pdf")
+    assert title in page and "시험 범위별" not in page
+
+
+def test_without_a_criterion_there_is_no_verdict_and_no_cut_line(workshop, tmp_path):
+    part1 = workshop.graded_session("졸업고사p1", [("20260001", 10)], roster=ROSTER)
+    part2 = workshop.graded_session("졸업고사p2", [("20260001", 10)], roster=ROSTER)
+    config = tmp_path / "subjects.xlsx"
+    assert isinstance(write_subject_config_sample(str(config)), Ok)
+    book = openpyxl.load_workbook(config)
+    del book["합격기준"]
+    book.save(config)
+    for chosen in (str(config), None):
+        target = tmp_path / "졸업.pdf"
+        assert isinstance(_export(workshop, (part1, part2), chosen, target), Ok)
+        (page,) = _pages(target)
+        assert "1등" in page and "20 / 200" in page
+        assert not re.search(r"판정|합격|기준|미달|통과", page)
+
+
 def test_two_parts_by_subject_with_verdict_and_rank(workshop, tmp_path):
     part1 = workshop.graded_session("졸업고사p1", [("20260001", 100), ("20260002", 70)], roster=ROSTER)
     part2 = workshop.graded_session("졸업고사p2", [("20260001", 100), ("20260002", 90)], roster=ROSTER)

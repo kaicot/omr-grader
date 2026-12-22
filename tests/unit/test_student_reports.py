@@ -159,7 +159,7 @@ def test_every_subject_must_reach_the_criterion_and_the_book_agrees():
         "가람": True, "나래": False, "다솜": True,
     }
     assert [area.passed for area in by_name["나래"].areas] == [False, True, True]
-    assert [area.part for area in by_name["나래"].areas] == ["파트1", "파트1 · 파트2", "파트2"]
+    assert [area.part for area in by_name["나래"].areas] == ["파트1", "파트1·2", "파트2"]
     assert dict(data.skipped) == {ABSENT: 1}
 
     book = openpyxl.load_workbook(BytesIO(build_combined_score_book(parts, SUBJECTS, "now")))
