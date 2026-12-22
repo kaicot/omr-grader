@@ -11,6 +11,7 @@ from omr_grader.domain.errors import Err, ErrorInfo, Ok, Result
 from omr_grader.domain.grading import score_effective
 from omr_grader.domain.id_fixes import StudentIdFix, apply_id_fixes
 from omr_grader.domain.models import AnswerKeySnapshot, EffectiveResponse
+from omr_grader.domain.regrade_comparison import RegradeComparison, compare_regrade
 
 from .dto import (
     AnswerKeyRequest,
@@ -74,7 +75,9 @@ class GradingUseCase:
         self,
         command: RegradeCommand,
         progress: Callable[[int, int], None] | None = None,
+        compared: Callable[[RegradeComparison | None], None] | None = None,
     ) -> Result[CommitGenerationResult]:
+        """Grade again; ``compared`` hears what changed against the last grading, if any."""
         committed = self._snapshots.read_grading_snapshot(
             command.session_id, command.expected_revision
         )
@@ -123,7 +126,20 @@ class GradingUseCase:
             None,
             source_artifacts,
         )
-        return self._coordinator.commit_generation(mutation)
+        result = self._coordinator.commit_generation(mutation)
+        if compared is not None and isinstance(result, Ok):
+            compared(
+                None
+                if snapshot.scores is None
+                else compare_regrade(
+                    snapshot.responses,
+                    snapshot.answer_key,
+                    snapshot.scores,
+                    validated.value.snapshot,
+                    scores,
+                )
+            )
+        return result
 
     def finalize(self, command: FinalizeCommand) -> Result[CommitGenerationResult]:
         committed = self._snapshots.read_grading_snapshot(

@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-from collections.abc import Callable
+import logging
+from collections.abc import Callable, Sequence
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 import cv2
 import numpy as np
@@ -22,6 +24,11 @@ from numpy.typing import NDArray
 from omr_grader.domain.errors import Err, ErrorInfo, Ok, Result
 from omr_grader.domain.profile import Profile
 from omr_grader.infrastructure.profile_store import ProfileStore
+from omr_grader.infrastructure.system_resources import (
+    available_memory_bytes,
+    cpu_threads,
+    pages_at_once,
+)
 from omr_grader.ingestion.images import enumerate_image_folder, enumerate_image_paths
 from omr_grader.ingestion.pdf import PdfInput, enumerate_pdf, render_pdf_page
 from omr_grader.recognition.form_alignment import PageAlignment, align_page
@@ -34,6 +41,9 @@ from omr_grader.recognition.form_profile import build_profile
 from omr_grader.recognition.orientation import rotate_right_angle
 
 MAX_SAMPLE_PAGES: Final = 6
+type _Loader = Callable[[], NDArray[np.uint8] | None]
+# ``map`` or a process pool's ``map``.
+type _Map = Callable[..., Any]
 """Pages read to recognise the form. Six agree as well as twelve on real exams and
 halve the wait; three or more are needed to tell column-label rows apart."""
 _MATCH_PAGES: Final = 3
@@ -125,6 +135,8 @@ class FormDetector:
     """Read-only detection; saving a generated profile is a separate, confirmed step."""
 
     profiles: ProfileStore
+    # Whether sample pages may be read in worker processes; asked at each detection.
+    parallel: Callable[[], bool] = lambda: False
 
     def detect(
         self,
@@ -137,22 +149,37 @@ class FormDetector:
         pages are compared and the profile is built, which takes a moment more.
         """
         loaders = _page_loaders(paths, MAX_SAMPLE_PAGES)
+        if len(loaders) > 1 and self.parallel():
+            at_once = min(len(loaders), pages_at_once(cpu_threads(), available_memory_bytes()))
+            try:
+                with ProcessPoolExecutor(at_once) as pool:
+                    return self._detect(loaders, pool.map, progress)
+            except Exception:  # noqa: BLE001  whatever stopped the workers, read here instead
+                logging.getLogger("omr_grader").info("form_detection_without_workers")
+        return self._detect(loaders, map, progress)
+
+    def _detect(
+        self,
+        loaders: Sequence[_Loader],
+        run: _Map,
+        progress: Callable[[int, int], None] | None,
+    ) -> Result[FormDetection]:
+        """The same steps whether ``run`` is ``map`` or a process pool's ``map``."""
         pages: list[NDArray[np.uint8]] = []
         found: list[tuple[NDArray[np.uint8], FormLayout]] = []
-        for done, load in enumerate(loaders, 1):
-            gray = load()
+        for done, (gray, layout) in enumerate(run(_sample_page, loaders), 1):
             if gray is not None:
                 pages.append(gray)
-                layout = detect_layout(gray)
                 if layout is not None:
                     found.append((gray, layout))
             _report(progress, done, len(loaders))
-        return self._decide(pages, found)
+        return self._decide(pages, found, run)
 
     def _decide(
         self,
         pages: list[NDArray[np.uint8]],
         found: list[tuple[NDArray[np.uint8], FormLayout]],
+        run: _Map = map,
     ) -> Result[FormDetection]:
         if not pages:
             return _error("SCAN_SOURCE_EMPTY", "선택한 답안지에서 읽을 수 있는 쪽이 없습니다.")
@@ -160,14 +187,14 @@ class FormDetector:
             return _error("FORM_NOT_FOUND", "답안지에서 OMR 양식을 찾지 못했습니다.")
         # A saved profile of the structure as printed comes first: a batch whose sampled
         # students all left one block's first question blank must not replace it.
-        printed = self._candidate(found)
+        printed = self._candidate(found, run)
         # Label rings above a block that no student marks are not question 1 of the block.
         layouts, dropped = drop_unmarked_header_rows([(layout, gray) for gray, layout in found])
         if not isinstance(printed, Err) and printed.value.existing is not None:
             return Ok(printed.value.detection(len(pages), 0, dropped))
         if dropped:
             trimmed = self._candidate(
-                [(gray, layout) for (gray, _), layout in zip(found, layouts, strict=True)]
+                [(gray, layout) for (gray, _), layout in zip(found, layouts, strict=True)], run
             )
             if isinstance(trimmed, Err):
                 return trimmed
@@ -177,7 +204,9 @@ class FormDetector:
             return printed
         return Ok(printed.value.detection(len(pages), 0))
 
-    def _candidate(self, found: list[tuple[NDArray[np.uint8], FormLayout]]) -> Result[_Candidate]:
+    def _candidate(
+        self, found: list[tuple[NDArray[np.uint8], FormLayout]], run: _Map
+    ) -> Result[_Candidate]:
         """The profile these layouts make, checked on its own pages and matched to saved ones."""
         built = build_profile(
             [(layout, (gray.shape[1], gray.shape[0])) for gray, layout in found], AUTO_PROFILE_NAME
@@ -190,7 +219,7 @@ class FormDetector:
         # form neither becomes the preview nor blocks reuse (it goes to review when read).
         members = [item for item in found if _layout_signature(item[1]) == majority] or found
         checked = [gray for gray, _ in members[:_MATCH_PAGES]]
-        fresh = [align_page(gray, profile) for gray in checked]
+        fresh = list(run(_fit, [(gray, profile) for gray in checked]))
         # A profile that its own pages do not trust (an end row taken one step off, a page
         # read turned over) is never offered: reading with it would only send pages to review.
         if sum(1 for fit in fresh if fit is not None and fit.trusted) < -(-2 * len(fresh) // 3):
@@ -203,7 +232,7 @@ class FormDetector:
             _Candidate(
                 profile,
                 payload,
-                self._matching_profile(profile, checked, fresh),
+                self._matching_profile(profile, checked, fresh, run),
                 sum(1 for _, layout in found if _layout_signature(layout) == majority),
                 _preview(rotate_right_angle(first_gray, first_layout.rotation), first_layout),
             )
@@ -214,18 +243,22 @@ class FormDetector:
         detected: Profile,
         pages: list[NDArray[np.uint8]],
         fresh: list[PageAlignment | None],
+        run: _Map,
     ) -> str | None:
         """A saved profile of the same structure that every checked page trusts and that
         fits each of them about as precisely as ``detected`` (the fresh profile) does."""
         names = self.profiles.discover()
         if isinstance(names, Err):
             return None
-        best: tuple[float, str] | None = None
+        same: list[tuple[str, Profile]] = []
         for name in names.value:
             loaded = self.profiles.load(name)
-            if isinstance(loaded, Err) or _signature(loaded.value) != _signature(detected):
-                continue
-            fits = [align_page(gray, loaded.value) for gray in pages]
+            if not isinstance(loaded, Err) and _signature(loaded.value) == _signature(detected):
+                same.append((name, loaded.value))
+        every_fit = list(run(_fit, [(gray, profile) for _, profile in same for gray in pages]))
+        best: tuple[float, str] | None = None
+        for index, (name, _) in enumerate(same):
+            fits = every_fit[index * len(pages) : (index + 1) * len(pages)]
             if not fits or not all(
                 fit is not None and fit.trusted and _as_precise(fit, own)
                 for fit, own in zip(fits, fresh, strict=True)
@@ -259,11 +292,19 @@ def _layout_signature(layout: FormLayout) -> tuple[object, ...]:
     return layout.signature
 
 
-def _page_loaders(
-    paths: tuple[str, ...], limit: int
-) -> list[Callable[[], NDArray[np.uint8] | None]]:
+def _sample_page(load: _Loader) -> tuple[NDArray[np.uint8] | None, FormLayout | None]:
+    """One sample page and its layout; top-level so a worker process can run it."""
+    gray = load()
+    return gray, None if gray is None else detect_layout(gray)
+
+
+def _fit(item: tuple[NDArray[np.uint8], Profile]) -> PageAlignment | None:
+    return align_page(*item)
+
+
+def _page_loaders(paths: tuple[str, ...], limit: int) -> list[_Loader]:
     """Loaders of the first ``limit`` pages in selection order; pages render on demand."""
-    loaders: list[Callable[[], NDArray[np.uint8] | None]] = []
+    loaders: list[_Loader] = []
     for raw_path in paths:
         if len(loaders) >= limit:
             break

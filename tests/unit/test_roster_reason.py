@@ -10,14 +10,16 @@ def _reason(code: str, field: str | None = None) -> str:
 
 
 def test_a_cell_problem_names_the_row_and_column() -> None:
-    assert _reason("XLSX_CELL_TYPE", "B5").startswith("명단 5행 B칸(학번)을 읽지 못했습니다.")
-    assert _reason("XLSX_CELL_TYPE", "C12").startswith("명단 12행 C칸(이름)을 읽지 못했습니다.")
+    assert _reason("XLSX_CELL_TYPE", "B5").startswith("명단 B5 칸을 읽지 못했습니다.")
+    assert _reason("XLSX_CELL_TYPE", "D12").startswith("명단 D12 칸을 읽지 못했습니다.")
 
 
 def test_each_kind_of_problem_has_its_own_advice() -> None:
-    assert "첫 줄이 '연번 · 학번 · 이름' 세 칸이 아닙니다" in _reason("XLSX_HEADERS_INVALID")
+    assert "'학번' 열을 찾지 못했습니다" in _reason("XLSX_HEADERS_INVALID", "학번")
+    assert "'이름' 열을 찾지 못했습니다" in _reason("XLSX_HEADERS_INVALID", "이름")
+    assert "같은 제목의 열이 둘 이상 있습니다(B,D열)" in _reason("ROSTER_COLUMNS_AMBIGUOUS", "B,D")
     assert "B3 칸에 수식이 있습니다" in _reason("XLSX_FORMULA_FORBIDDEN", "B3")
-    assert "세 칸만 써야 합니다" in _reason("XLSX_DIMENSION_QUOTA")
+    assert "너무 깁니다" in _reason("XLSX_DIMENSION_QUOTA")
     # Anything else keeps the general advice; every message says the roster is optional.
     assert _reason("XLSX_INVALID_PACKAGE").startswith("명단 파일을 읽지 못했습니다.")
     for code in ("XLSX_CELL_TYPE", "XLSX_HEADERS_INVALID", "XLSX_INVALID_PACKAGE"):

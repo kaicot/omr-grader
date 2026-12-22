@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from omr_grader.domain.errors import Err
+from omr_grader.infrastructure.system_resources import pages_at_once
 from omr_grader.ingestion.pdf import enumerate_pdf, render_pdf_page
 from omr_grader.recognition.pipeline import (
     PdfPageInput,
@@ -17,7 +18,7 @@ from omr_grader.recognition.pipeline import (
     recognize_pdf_page,
 )
 from omr_grader.ui import workers
-from omr_grader.ui.workers import ScanWorker, WorkerTask, pages_at_once
+from omr_grader.ui.workers import ScanWorker, WorkerTask
 from tests.helpers.omr_engine import make_thresholds, reference_sheet
 from tests.helpers.pdf_writer import write_pdf
 from tests.helpers.synthetic_omr import encode_png

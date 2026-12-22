@@ -12,9 +12,13 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from omr_grader.infrastructure.atomic_io import atomic_write_bytes
 
 BACKUP_PREFS_FILENAME = "backup.json"
 REMINDER_DAYS = 30
+_NEVER = datetime.min.replace(tzinfo=UTC)
 _FOLDER_DATE = re.compile(r"(\d{6})_\d{6}_")
 
 
@@ -89,6 +93,32 @@ def _oldest_exam(folders: Sequence[str]) -> datetime | None:
     return min(dates, default=None)
 
 
+def carry_backup_record(source_root: Path, target_root: Path) -> None:
+    """Take over the older install's last full backup with its exams.
+
+    Imported exams keep their revisions, so the record still tells which changed since.  A newer
+    record here wins, and the reminder stays off when it was off there and never set here.
+    """
+    try:
+        old = BackupPreferences.from_json((source_root / BACKUP_PREFS_FILENAME).read_bytes())
+    except OSError:
+        return
+    target = target_root / BACKUP_PREFS_FILENAME
+    try:
+        current: BackupPreferences | None = BackupPreferences.from_json(target.read_bytes())
+    except OSError:
+        current = None
+    merged = old if current is None else current
+    if current is not None and (_parsed_backup(old) or _NEVER) > (_parsed_backup(current) or _NEVER):
+        merged = BackupPreferences(current.enabled, old.last_full_backup_at, old.revisions)
+    if merged != current:
+        atomic_write_bytes(target, merged.to_json())
+
+
+def _parsed_backup(prefs: BackupPreferences) -> datetime | None:
+    return _parse(prefs.last_full_backup_at) if prefs.last_full_backup_at else None
+
+
 def reminder_text(
     prefs: BackupPreferences,
     exams: Sequence[tuple[str, int, str]],
@@ -114,6 +144,7 @@ __all__ = [
     "BACKUP_PREFS_FILENAME",
     "REMINDER_DAYS",
     "BackupPreferences",
+    "carry_backup_record",
     "now_text",
     "reminder_text",
 ]

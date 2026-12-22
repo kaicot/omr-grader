@@ -21,6 +21,8 @@ class ConnectedSessionDisplay:
     exam_name: str
     response_path: str
     is_regrade: bool = False
+    # What the last regrading changed, in one line; empty when nothing did.
+    regrade_note: str = ""
 
     def __post_init__(self) -> None:
         for name in ("session_id", "exam_name", "response_path"):
@@ -31,6 +33,8 @@ class ConnectedSessionDisplay:
             raise ValueError("revision must be nonnegative int")
         if type(self.is_regrade) is not bool:
             raise TypeError("is_regrade must be bool")
+        if not isinstance(self.regrade_note, str):
+            raise TypeError("regrade_note must be str")
 
 
 @dataclass(frozen=True, slots=True)

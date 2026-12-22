@@ -156,6 +156,15 @@ class ImportDropWidget(QFrame):
         self.setProperty("importState", "empty")
         self.setProperty("pickerState", "ready")
 
+    def show_other_source(self, text: str) -> None:
+        """Show a selection that is not a file here, such as an earlier exam's roster."""
+        self._selection = None
+        self._detail.setText(text)
+        self.setProperty("importState", "selected")
+        self.setProperty("pickerState", "ready")
+        self.style().unpolish(self)
+        self.style().polish(self)
+
     def set_picker_cancelled(self) -> None:
         """Record a controller-reported picker cancellation without changing input."""
         self.setProperty("pickerState", "cancelled")

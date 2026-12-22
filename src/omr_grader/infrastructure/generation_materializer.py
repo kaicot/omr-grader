@@ -59,6 +59,7 @@ from omr_grader.domain.models import (
     RosterSnapshot,
     SessionRecord,
 )
+from omr_grader.domain.regrade_comparison import compare_regrade
 from omr_grader.domain.score_average import with_rounded_average
 from omr_grader.infrastructure.atomic_io import atomic_write_bytes, atomic_write_json
 from omr_grader.infrastructure.io_retry import retry_mkdir, retry_unlink
@@ -408,7 +409,7 @@ class GenerationMaterializer:
             and shown is not None
             and shown.get("scores") is not None
         ):
-            self._write_workbook(request, shown, review_pages, id_notes)
+            self._write_workbook(request, shown, review_pages, id_notes, parent)
         elif mutation.operation_kind is OperationKind.FIX_STUDENT_ID:
             self._write_response_book(request, shown, id_notes)
 
@@ -449,6 +450,7 @@ class GenerationMaterializer:
         combined: dict[str, object] | None,
         review_pages: tuple[AutomaticPage | _ReviewGeometryPage, ...],
         id_notes: Mapping[str, str] | None = None,
+        parent: dict[str, object] | None = None,
     ) -> None:
         if combined is None:
             raise ValueError("required pinned generation inputs are absent")
@@ -486,6 +488,20 @@ class GenerationMaterializer:
             if request.mutation.operation_kind is OperationKind.FINALIZE
             else (write_score_book,)
         )
+        comparison = None
+        if (
+            request.mutation.operation_kind is OperationKind.REGRADE
+            and parent is not None
+            and parent.get("scores") is not None
+        ):
+            old_key = AnswerKeySnapshot.from_dict(_object(parent, "answer_key"))
+            comparison = compare_regrade(
+                responses,
+                old_key,
+                score_effective(ScoreInput(responses, old_key)),
+                answer_key,
+                scores,
+            )
         for write_book in writers:
             output = write_book(
                 request.token.path("artifacts"),
@@ -502,6 +518,7 @@ class GenerationMaterializer:
                 id_notes=id_notes,
                 roster=attendance_roster(roster),
                 failed_pages=len(_array(combined, "failures")),
+                comparison=comparison,
             )
             _validate_xlsx(output)
             request.token.write_bytes(output.name, output.read_bytes())

@@ -6,7 +6,7 @@ from __future__ import annotations
 from openpyxl import Workbook
 
 from omr_grader.domain.attendance import attendance, attendance_roster, roster_names
-from omr_grader.domain.errors import Ok
+from omr_grader.domain.errors import Err, Ok
 from omr_grader.ingestion import roster
 from omr_grader.ui.scan_page import duplicate_rows_text
 
@@ -36,18 +36,21 @@ def test_rows_sharing_an_id_are_grouped_by_workbook_row(tmp_path) -> None:
         ],
     )
 
-    assert roster.duplicate_id_rows(str(path)) == ((2, 5), (3, 6, 7))
+    preview = roster.preview_roster(str(path))
+    assert isinstance(preview, Ok) and preview.value.duplicate_rows == ((2, 5), (3, 6, 7))
+    assert preview.value.students == 3
 
 
-def test_a_clean_or_unreadable_roster_reports_nothing(tmp_path) -> None:
+def test_a_clean_roster_has_no_duplicates_and_an_unreadable_one_says_why(tmp_path) -> None:
     clean = tmp_path / "clean.xlsx"
     _book(clean, [("1", "20260001", "가람"), ("2", "20260002", "나래")])
     broken = tmp_path / "broken.xlsx"
     broken.write_bytes(b"not a workbook")
 
-    assert roster.duplicate_id_rows(str(clean)) == ()
-    assert roster.duplicate_id_rows(str(broken)) == ()
-    assert roster.duplicate_id_rows(str(tmp_path / "missing.xlsx")) == ()
+    preview = roster.preview_roster(str(clean))
+    assert isinstance(preview, Ok) and preview.value.duplicate_rows == ()
+    assert isinstance(roster.preview_roster(str(broken)), Err)
+    assert isinstance(roster.preview_roster(str(tmp_path / "missing.xlsx")), Err)
 
 
 def test_the_warning_names_the_rows() -> None:

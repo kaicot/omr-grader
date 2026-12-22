@@ -89,7 +89,8 @@ def test_roster_rejects_formula_and_n_plus_one_rows(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     ("row", "code"),
     [
-        (("=1", "00123456", "가"), "XLSX_FORMULA_FORBIDDEN"),
+        (("1", "=1", "가"), "XLSX_FORMULA_FORBIDDEN"),
+        (("1", "00123456", "=1"), "XLSX_FORMULA_FORBIDDEN"),
         (("1", True, "가"), "XLSX_CELL_TYPE"),
         (("1", 2026000.5, "가"), "XLSX_CELL_TYPE"),
         (("1", "00123456", date(2026, 1, 1)), "XLSX_CELL_TYPE"),

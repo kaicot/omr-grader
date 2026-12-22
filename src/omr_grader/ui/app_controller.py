@@ -88,6 +88,7 @@ from omr_grader.infrastructure.full_backup import (
     FullRestoreSummary,
 )
 from omr_grader.infrastructure.profile_store import ProfileCatalogItem
+from omr_grader.infrastructure.roster_history import EXAM_ROSTER_PREFIX, RosterChoice
 from omr_grader.infrastructure.update_check import (
     RELEASES_PAGE_URL,
     ReleaseInfo,
@@ -96,7 +97,7 @@ from omr_grader.infrastructure.update_check import (
     now_text,
     offer,
 )
-from omr_grader.ingestion.roster import duplicate_id_rows
+from omr_grader.ingestion.roster import preview_roster, roster_reason
 from omr_grader.resources.messages import MESSAGE_CATALOG, get_message
 from omr_grader.ui.combined_report_dialog import CombinedReportDialog
 from omr_grader.ui.dashboard_model import DashboardSelection
@@ -108,11 +109,13 @@ from omr_grader.ui.id_fix_dialog import IdFixDialog
 from omr_grader.ui.import_widgets import ImportKind, ImportSelection
 from omr_grader.ui.main_window import MainWindow
 from omr_grader.ui.profile_labels import form_label, form_summary
+from omr_grader.ui.roster_history_dialog import RosterHistoryDialog
 from omr_grader.ui.scan_page import (
     ScanPage,
     ScanPageRequest,
     ValidatedProfileState,
-    duplicate_rows_text,
+    roster_summary_text,
+    roster_warning_text,
 )
 from omr_grader.ui.settings_page import (
     SettingsPage,
@@ -197,6 +200,8 @@ class ServicePorts:
     fresh_response_picker: FreshResponsePicker | None = None
     import_fresh_response_selection: FreshResponseSelectionImport | None = None
     sample_roster: Callable[[], None] | None = None
+    # Distinct rosters of the exams here, newest first.
+    exam_rosters: Callable[[], tuple[RosterChoice, ...]] | None = None
     sample_answer_key: IntentHandler | None = None
     result_navigation: IntentHandler | None = None
     profile_catalog: Callable[[], Result[tuple[ProfileCatalogItem, ...]]] | None = None
@@ -539,6 +544,7 @@ class AppController(QObject):
         self.scan_page.roster_browse_requested.connect(self._pick_roster)
         self.scan_page.roster_chosen.connect(self._check_roster)
         self.scan_page.sample_roster_requested.connect(self._sample_roster)
+        self.scan_page.exam_roster_requested.connect(self._choose_exam_roster)
         self.grading_page.answer_key_browse_requested.connect(self._pick_answer_key)
         self.grading_page.answer_key_dropped.connect(self._validate_answer_key)
         self.grading_page.other_response_requested.connect(self._pick_other_response)
@@ -2036,7 +2042,9 @@ class AppController(QObject):
                 self.grading_page.set_result_available(
                     connected_session.session_id, connected_session.revision
                 )
+                self.grading_page.set_grading_history(connected_session.regrade_note)
             else:
+                self.grading_page.set_grading_history("")
                 self.grading_page.clear_result_available()
             self.grading_page.set_operation_id(uuid4().hex)
             self.main_window.set_current_session(connected_session.exam_name)
@@ -2477,9 +2485,29 @@ class AppController(QObject):
             self.scan_page.set_roster(selection.paths[0])
 
     def _check_roster(self, path: str) -> None:
-        # A quick read of the chosen roster: rows sharing a student ID are easy to miss and
+        # A quick read of the chosen roster: what is wrong shows now rather than after the
+        # scan, the columns read can be checked, and rows sharing a student ID are easy to miss:
         # the scan would quietly use the first row's name.
-        self.scan_page.set_roster_warning(duplicate_rows_text(duplicate_id_rows(path)))
+        preview = preview_roster(path)
+        if isinstance(preview, Err):
+            error = preview.errors[0]
+            self.scan_page.set_roster_summary("명단을 읽지 못했습니다")
+            self.scan_page.set_roster_warning(roster_reason(error.code, error.field_path))
+            return
+        self.scan_page.set_roster_summary(roster_summary_text(preview.value))
+        self.scan_page.set_roster_warning(roster_warning_text(preview.value))
+
+    def _choose_exam_roster(self) -> None:
+        if self.services.exam_rosters is None:
+            self._present_error(self.scan_page, self._unavailable())
+            return
+        dialog = RosterHistoryDialog(self.services.exam_rosters(), self.main_window)
+        chosen = dialog.selected() if dialog.exec() == QDialog.DialogCode.Accepted else None
+        dialog.deleteLater()
+        if chosen is not None:
+            self.scan_page.set_exam_roster(
+                EXAM_ROSTER_PREFIX + chosen.session_id, chosen.exam_name, chosen.students
+            )
 
     def _sample_roster(self) -> None:
         if not self.write_enabled:

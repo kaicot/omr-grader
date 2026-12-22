@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from threading import Event
 from time import monotonic
@@ -19,7 +20,11 @@ from uuid import uuid4
 from omr_grader import __version__
 from omr_grader.domain.errors import Err, ErrorInfo, Ok, Result
 from omr_grader.infrastructure.atomic_io import atomic_write_bytes
-from omr_grader.infrastructure.backup_prefs import BACKUP_PREFS_FILENAME, BackupPreferences
+from omr_grader.infrastructure.backup_prefs import (
+    BACKUP_PREFS_FILENAME,
+    BackupPreferences,
+    carry_backup_record,
+)
 from omr_grader.infrastructure.capabilities import (
     CapabilityToken,
     bootstrap_managed_paths,
@@ -27,7 +32,11 @@ from omr_grader.infrastructure.capabilities import (
 )
 from omr_grader.infrastructure.config_store import AppConfig, load_config, save_config
 from omr_grader.infrastructure.data_format import ensure_data_format
-from omr_grader.infrastructure.data_import import ImportSummary, import_previous_install
+from omr_grader.infrastructure.data_import import (
+    ImportSummary,
+    import_previous_install,
+    install_root,
+)
 from omr_grader.infrastructure.full_backup import (
     FullBackupSummary,
     FullRestoreSummary,
@@ -432,6 +441,7 @@ def run(
         CorrectionDraft,
         EffectiveResponse,
     )
+    from omr_grader.domain.regrade_comparison import RegradeComparison
     from omr_grader.infrastructure.combined_report import (
         export_combined_report,
         write_subject_config_sample,
@@ -449,6 +459,7 @@ def run(
         ResponseImportCommitCoordinator,
     )
     from omr_grader.infrastructure.profile_store import ProfileStore
+    from omr_grader.infrastructure.roster_history import list_exam_rosters
     from omr_grader.infrastructure.scan_runtime import ScanRuntime, bind_scan_runtime
     from omr_grader.infrastructure.session_store import SessionCommitCoordinator, SessionStore
     from omr_grader.ui.app_controller import AppController, FreshResponseIntent, ServicePorts
@@ -788,7 +799,18 @@ def run(
             ) -> Result[CommitGenerationResult]:
                 phases = _GradingPhases(emit_progress)
                 phases.show("시험 기록을 읽는 중")
-                return grading_service.regrade(command, phases.scored)
+
+                def compared(comparison: RegradeComparison | None) -> None:
+                    regrade_notes.clear()
+                    if comparison is not None:
+                        regrade_notes[command.session_id, command.expected_revision + 1] = (
+                            f"다시 채점한 결과: {comparison.summary()}. 자세한 내용은 결과 엑셀의"
+                            " '재채점 비교' 탭에 있습니다."
+                        )
+
+                return grading_service.regrade(command, phases.scored, compared)
+
+            regrade_notes: dict[tuple[str, int], str] = {}
 
             def display_committed_session(
                 result: SessionCreateResult | CommitGenerationResult,
@@ -805,6 +827,7 @@ def run(
                         entry.value.exam_name,
                         "세션 내 응답 결과",
                         result.revision > 1,
+                        regrade_notes.get((result.session_id, result.revision), ""),
                     )
                 )
 
@@ -1332,7 +1355,7 @@ def run(
             def import_install(
                 folder: str, report: Callable[[object], None]
             ) -> Result[ImportSummary]:
-                return import_previous_install(
+                imported = import_previous_install(
                     folder,
                     import_paths,
                     import_store,
@@ -1342,6 +1365,10 @@ def run(
                         import_paths, settings, import_token
                     ),
                 )
+                source = install_root(folder)
+                if isinstance(imported, Ok) and source is not None:
+                    carry_backup_record(source, import_paths.root)
+                return imported
 
             data_import = import_install
 
@@ -1360,6 +1387,11 @@ def run(
                 )
 
             full_restore = restore_everything
+
+    def uses_workers() -> bool:
+        """The 다중 처리 setting as it is now, for reading sample pages."""
+        state = None if settings_load is None else settings_load()
+        return isinstance(state, Ok) and state.value.settings.use_multiprocessing
 
     services = ServicePorts(
         update_fetch=update_fetch,
@@ -1396,7 +1428,12 @@ def run(
         settings_save=settings_save,
         profile_catalog=None if profiles is None else profiles.profile_catalog,
         profile_import=profile_import,
-        form_detect=None if profiles is None else FormDetector(profiles.store).detect,
+        form_detect=(
+            None if profiles is None else FormDetector(profiles.store, uses_workers).detect
+        ),
+        exam_rosters=(
+            None if runtime_paths is None else partial(list_exam_rosters, runtime_paths.data_dir)
+        ),
         form_save=None if profiles is None else profiles.store.save_generated,
         dashboard_load=dashboard_load,
         dashboard_detail=dashboard_detail,

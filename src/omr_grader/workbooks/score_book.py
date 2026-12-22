@@ -30,6 +30,7 @@ from omr_grader.domain.models import (
     CellEvidence,
     EffectiveResponse,
 )
+from omr_grader.domain.regrade_comparison import RegradeComparison
 from omr_grader.infrastructure.result_layout import (
     FINAL_KIND,
     SCORE_KIND,
@@ -56,6 +57,7 @@ _OUTCOME_SHEET_NAME = "결과OX"
 _ITEM_SHEET_NAME = "문항 분석"
 _EVIDENCE_SHEET_NAME = "판독 근거"
 _ANSWER_KEY_SHEET_NAME = "정답표"
+COMPARISON_SHEET_NAME = "재채점 비교"
 _EVERYONE = "전원"
 _ITEM_HEADERS = (
     "문항",
@@ -119,6 +121,7 @@ def write_score_book(
     id_notes: Mapping[str, str] | None = None,
     roster: Sequence[tuple[str, str]] = (),
     failed_pages: int = 0,
+    comparison: RegradeComparison | None = None,
 ) -> Path:
     """Write the exact score projection to a generation-owned path.
 
@@ -145,6 +148,7 @@ def write_score_book(
         id_notes=id_notes or {},
         roster=roster,
         failed_pages=failed_pages,
+        comparison=comparison,
     )
 
 
@@ -164,6 +168,7 @@ def write_final_book(
     id_notes: Mapping[str, str] | None = None,
     roster: Sequence[tuple[str, str]] = (),
     failed_pages: int = 0,
+    comparison: RegradeComparison | None = None,
 ) -> Path:
     """Write the exact final projection to a generation-owned path.
 
@@ -186,6 +191,7 @@ def write_final_book(
         id_notes=id_notes or {},
         roster=roster,
         failed_pages=failed_pages,
+        comparison=comparison,
     )
 
 
@@ -206,6 +212,7 @@ def _write(
     id_notes: Mapping[str, str] | None = None,
     roster: Sequence[tuple[str, str]] = (),
     failed_pages: int = 0,
+    comparison: RegradeComparison | None = None,
 ) -> Path:
     if not isinstance(key, AnswerKeySnapshot) or not isinstance(scores, ScoreSet):
         raise TypeError("key and scores must be committed snapshots")
@@ -316,6 +323,8 @@ def _write(
         workbook, ordered, names_by_student_id, evidence_by_work_item, questions, serials
     )
     _write_answer_key(workbook, key, questions)
+    if comparison is not None:
+        _write_comparison(workbook, comparison, ordered, names_by_student_id, serials)
     _write_legend(workbook)
     _set_provenance(workbook, session_id, revision, manifest_sha256)
     target = Path(destination) / filename
@@ -491,6 +500,70 @@ def _write_answer_key(workbook: Workbook, key: AnswerKeySnapshot, questions: int
     for cell in sheet[1]:
         cell.font = _HEADER_FONT
     sheet.freeze_panes = "A2"
+
+
+def _write_comparison(
+    workbook: Workbook,
+    comparison: RegradeComparison,
+    ordered: Sequence[EffectiveResponse],
+    names_by_student_id: Mapping[str, str],
+    serials: Mapping[str, int],
+) -> None:
+    """What the last regrading changed: first the key, then the students, in book order."""
+    sheet = workbook.create_sheet(COMPARISON_SHEET_NAME)
+    sheet.append([comparison.summary()])
+    sheet.append(
+        ["직전 채점과 비교한 표입니다. 다시 채점하거나 학번을 고치거나 확정하면 사라지니, 필요하면 이 엑셀을 다른 곳에 복사해 두세요."]
+    )
+    headers = [1]
+    if comparison.keys:
+        sheet.append([])
+        sheet.append(["바뀐 문항", "이전 정답", "새 정답", "이전 배점", "새 배점"])
+        headers.append(sheet.max_row)
+        for before, after in comparison.keys:
+            sheet.append(
+                [
+                    before.question,
+                    _key_answer_cell(before) or "미출제",
+                    _key_answer_cell(after) or "미출제",
+                    Decimal(before.points),
+                    Decimal(after.points),
+                ]
+            )
+    changes = {change.work_item_id: change for change in comparison.changes}
+    if changes:
+        sheet.append([])
+        sheet.append(
+            ["순번", "학번", "이름", "이전 점수", "새 점수", "차이", "이전 석차", "새 석차", "결과가 바뀐 문항"]
+        )
+        headers.append(sheet.max_row)
+        for response in ordered:
+            change = changes.get(response.work_item_id)
+            if change is None:
+                continue
+            student_id = _shown_student_id(response)
+            sheet.append(
+                [
+                    serials[response.work_item_id],
+                    _display_text(student_id),
+                    _display_text(names_by_student_id.get(student_id, "") if student_id else ""),
+                    REVIEW if change.old_score is None else change.old_score,
+                    REVIEW if change.new_score is None else change.new_score,
+                    change.difference,
+                    change.old_rank,
+                    change.new_rank,
+                    ", ".join(
+                        f"{question}번 {before or '-'}→{after or '-'}"
+                        for question, before, after in change.questions
+                    ),
+                ]
+            )
+            sheet.cell(sheet.max_row, 6).number_format = "+General;-General;0"
+    for row in headers:
+        for cell in sheet[row]:
+            cell.font = _HEADER_FONT
+    for column, width in enumerate((10, 12, 12, 11, 11, 9, 11, 9, 40), 1):
+        sheet.column_dimensions[get_column_letter(column)].width = width
 
 
 def _key_answer_cell(entry: AnswerKeyEntry) -> int | str | None:

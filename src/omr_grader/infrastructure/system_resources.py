@@ -5,6 +5,8 @@ from __future__ import annotations
 import ctypes
 import os
 
+_GIB = 1024**3
+
 
 class _MemoryStatus(ctypes.Structure):
     _fields_ = [  # noqa: RUF012  ctypes _fields_ layout, never shared
@@ -38,4 +40,16 @@ def available_memory_bytes() -> int | None:
     return int(min(status.available_physical, status.available_page_file))
 
 
-__all__ = ["available_memory_bytes", "cpu_threads"]
+def pages_at_once(threads: int, available_memory: int | None) -> int:
+    """How many pages to read at the same time on this PC.
+
+    A worker takes about 200 to 300 MB.  Four is the long-standing default; six pays off from
+    ten threads up when memory allows it, and a PC short of memory gets two.
+    """
+    if available_memory is not None and available_memory < 3 * _GIB // 2:
+        return 2
+    roomy = available_memory is not None and available_memory >= 3 * _GIB
+    return 6 if threads >= 10 and roomy else 4
+
+
+__all__ = ["available_memory_bytes", "cpu_threads", "pages_at_once"]

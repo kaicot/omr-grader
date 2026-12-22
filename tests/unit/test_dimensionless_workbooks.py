@@ -143,7 +143,7 @@ def test_a_roster_with_wrong_headers_says_what_to_check(tmp_path) -> None:
     book = Workbook()
     sheet = book.active
     assert sheet is not None
-    sheet.append(["번호", "학번", "성명"])
+    sheet.append(["번호", "반", "비고"])
     book.save(path)
     runtime = scan_runtime.ScanRuntime(None, None)  # type: ignore[arg-type]
 
@@ -151,7 +151,7 @@ def test_a_roster_with_wrong_headers_says_what_to_check(tmp_path) -> None:
 
     assert isinstance(failed, Err)
     assert failed.errors[0].code == "XLSX_HEADERS_INVALID"
-    assert "연번 · 학번 · 이름" in str(failed.errors[0].context["reason"])
+    assert "'학번' 열을 찾지 못했습니다" in str(failed.errors[0].context["reason"])
 
 
 def test_error_site_names_program_lines_but_never_the_message() -> None:

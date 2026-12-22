@@ -382,7 +382,8 @@ def stylesheet_for(theme: Theme | str) -> str:
         QPushButton#freshResponseButton, QPushButton#scanResetButton, QPushButton#scanCancelButton,
         QPushButton#scanRunButton, QPushButton#scanNextStepButton, QPushButton#primaryActionButton,
         QPushButton#profileImportButton,
-        QPushButton#sampleRosterButton, QPushButton#sourceFolderButton,
+        QPushButton#sampleRosterButton,
+        QPushButton#examRosterButton, QPushButton#rosterHistoryCancelButton, QPushButton#sourceFolderButton,
         QPushButton#sourcePdfButton, QPushButton#sampleAnswerKeyButton,
         QPushButton#answerKeyUploadButton, QPushButton#cancelGradingButton,
         QPushButton#gradingResetButton, QPushButton#detailBackButton {{
@@ -393,6 +394,7 @@ def stylesheet_for(theme: Theme | str) -> str:
         QPushButton#freshResponseButton:hover, QPushButton#scanResetButton:hover,
         QPushButton#scanCancelButton:hover,
         QPushButton#profileImportButton:hover, QPushButton#sampleRosterButton:hover,
+        QPushButton#examRosterButton:hover, QPushButton#rosterHistoryCancelButton:hover,
         QPushButton#sourceFolderButton:hover, QPushButton#sourcePdfButton:hover,
         QPushButton#sampleAnswerKeyButton:hover, QPushButton#answerKeyUploadButton:hover,
         QPushButton#cancelGradingButton:hover, QPushButton#gradingResetButton:hover,
@@ -414,7 +416,8 @@ def stylesheet_for(theme: Theme | str) -> str:
         QPushButton#scanCancelButton:pressed,
         QPushButton#scanRunButton:pressed, QPushButton#scanNextStepButton:pressed, QPushButton#primaryActionButton:pressed,
         QPushButton#profileImportButton:pressed,
-        QPushButton#sampleRosterButton:pressed, QPushButton#sourceFolderButton:pressed,
+        QPushButton#sampleRosterButton:pressed,
+        QPushButton#examRosterButton:pressed, QPushButton#rosterHistoryCancelButton:pressed, QPushButton#sourceFolderButton:pressed,
         QPushButton#sourcePdfButton:pressed, QPushButton#sampleAnswerKeyButton:pressed,
         QPushButton#answerKeyUploadButton:pressed, QPushButton#cancelGradingButton:pressed,
         QPushButton#gradingResetButton:pressed, QPushButton#detailBackButton:pressed {{
@@ -425,7 +428,8 @@ def stylesheet_for(theme: Theme | str) -> str:
         QPushButton#scanCancelButton:disabled,
         QPushButton#scanRunButton:disabled, QPushButton#scanNextStepButton:disabled, QPushButton#primaryActionButton:disabled,
         QPushButton#profileImportButton:disabled,
-        QPushButton#sampleRosterButton:disabled, QPushButton#sourceFolderButton:disabled,
+        QPushButton#sampleRosterButton:disabled,
+        QPushButton#examRosterButton:disabled, QPushButton#rosterHistoryCancelButton:disabled, QPushButton#sourceFolderButton:disabled,
         QPushButton#sourcePdfButton:disabled, QPushButton#sampleAnswerKeyButton:disabled,
         QPushButton#answerKeyUploadButton:disabled, QPushButton#cancelGradingButton:disabled,
         QPushButton#gradingResetButton:disabled, QPushButton#detailBackButton:disabled {{
@@ -527,6 +531,16 @@ def stylesheet_for(theme: Theme | str) -> str:
         QPushButton#trashCloseButton {{
             background: {values["surface"]}; border: 1px solid {values["border"]};
             border-radius: 6px; padding: 7px 12px;
+        }}
+        QDialog#rosterHistoryDialog {{
+            background: {values["window"]}; color: {values["text"]};
+        }}
+        QTableWidget#rosterHistoryTable {{
+            background: {values["surface"]}; alternate-background-color: {values["window"]};
+            border: 1px solid {values["border"]};
+        }}
+        QTableWidget#rosterHistoryTable::item:selected {{
+            background: {values["primary"]}; color: #FFFFFF;
         }}
         QLabel#trashSummary {{ color: {values["muted"]}; }}
     """

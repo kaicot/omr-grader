@@ -44,6 +44,15 @@ def test_a_roster_with_a_shared_id_is_flagged_when_chosen(qtbot, tmp_path) -> No
 
     page.set_roster(clean)
     assert page.roster_warning.isHidden()
+    assert page.roster_status.text() == "2명 읽음 · 학번 B열, 이름 C열"
+
+    # A roster the scan could not use says so now, not after the scan.
+    unusable = Workbook()
+    unusable.active.append(["반", "비고"])
+    unusable.save(tmp_path / "unusable.xlsx")
+    page.set_roster(str(tmp_path / "unusable.xlsx"))
+    assert page.roster_status.text() == "명단을 읽지 못했습니다"
+    assert "'학번' 열을 찾지 못했습니다" in page.roster_warning.text()
 
     page.roster_widget.set_selection((shared,))
     assert not page.roster_warning.isHidden()

@@ -12,7 +12,11 @@ from typing import Protocol
 
 from omr_grader.application.dto import ScanProgress
 from omr_grader.domain.errors import Err, ErrorInfo
-from omr_grader.infrastructure.system_resources import available_memory_bytes, cpu_threads
+from omr_grader.infrastructure.system_resources import (
+    available_memory_bytes,
+    cpu_threads,
+    pages_at_once,
+)
 from omr_grader.recognition.pipeline import (
     PdfPageInput,
     PipelineFailure,
@@ -21,20 +25,6 @@ from omr_grader.recognition.pipeline import (
     recognize_page,
     recognize_pdf_page,
 )
-
-_GIB = 1024**3
-
-
-def pages_at_once(threads: int, available_memory: int | None) -> int:
-    """How many pages to read at the same time on this PC.
-
-    A worker takes about 200 to 300 MB.  Four is the long-standing default; six pays off from
-    ten threads up when memory allows it, and a PC short of memory gets two.
-    """
-    if available_memory is not None and available_memory < 3 * _GIB // 2:
-        return 2
-    roomy = available_memory is not None and available_memory >= 3 * _GIB
-    return 6 if threads >= 10 and roomy else 4
 
 
 @dataclass(frozen=True, slots=True)

@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from omr_grader.ingestion.roster import RosterPreview
 from omr_grader.recognition.thresholds import MIN_SENSITIVITY, SELECTABLE_MAX_SENSITIVITY
 
 from .import_widgets import ImportDropWidget, ImportKind, ImportSelection
@@ -145,6 +146,7 @@ class ScanPage(QWidget):
     source_changed = Signal(object)
     roster_browse_requested = Signal(object)
     roster_chosen = Signal(str)
+    exam_roster_requested = Signal()
     profile_browse_requested = Signal()
     profile_import_requested = Signal(object)
     profile_drop_requested = Signal(object)
@@ -263,6 +265,11 @@ class ScanPage(QWidget):
         roster_header.addSpacing(12)
         roster_header.addWidget(self.roster_status)
         roster_header.addStretch()
+        self.exam_roster_button = QPushButton("이전 시험의 명단", roster_card)
+        self.exam_roster_button.setObjectName("examRosterButton")
+        self.exam_roster_button.setAccessibleName("이전 시험의 명단에서 고르기")
+        self.exam_roster_button.setToolTip("이미 스캔한 시험에 넣었던 명단을 다시 씁니다.")
+        roster_header.addWidget(self.exam_roster_button)
         roster_header.addWidget(self.sample_roster_button)
         roster_layout.addLayout(roster_header)
         self.roster_warning = QLabel(roster_card)
@@ -409,6 +416,7 @@ class ScanPage(QWidget):
         self.reset_button.clicked.connect(self._reset_inputs)
         self.reset_button.clicked.connect(self.reset_requested)
         self.sample_roster_button.clicked.connect(self.sample_roster_requested)
+        self.exam_roster_button.clicked.connect(self.exam_roster_requested)
         self.profile_import_button.clicked.connect(self.profile_browse_requested)
         self.profile_widget.browse_requested.connect(self._profile_browse_requested)
         self.profile_widget.selection_changed.connect(self._profile_dropped)
@@ -498,9 +506,10 @@ class ScanPage(QWidget):
             self.roster_widget.clear()
             self.roster_status.setText("명단이 없으면 이름은 ‘미등록’으로 표시됩니다.")
         else:
+            # Selecting announces the file, and the controller answers with what it read.
             if self.roster_widget.set_selection((roster_path,)):
-                suffix = f" ({count}명)" if isinstance(count, int) and count >= 0 else ""
-                self.roster_status.setText(f"명단 연결됨{suffix}")
+                if isinstance(count, int) and count >= 0:
+                    self.roster_status.setText(f"명단 연결됨 ({count}명)")
                 self.roster_status.setToolTip(roster_path)
             else:
                 self._roster_path = None
@@ -527,6 +536,21 @@ class ScanPage(QWidget):
 
     def set_source_picker_cancelled(self) -> None:
         self.source_widget.set_picker_cancelled()
+
+    def set_exam_roster(self, reference: str, exam_name: str, students: int) -> None:
+        """Use the roster of an earlier exam; ``reference`` is what the scan receives."""
+        if not reference or not exam_name:
+            raise ValueError("an exam roster needs a reference and the exam's name")
+        self.roster_widget.show_other_source(f"선택됨: '{exam_name}' 시험의 명단")
+        self._roster_path = reference
+        self.set_roster_warning(None)
+        self.set_roster_summary(f"{students}명 · 이전 시험의 명단")
+        self.roster_status.setToolTip(exam_name)
+        self._update_gating()
+
+    def set_roster_summary(self, text: str) -> None:
+        """Say what the chosen roster was read as."""
+        self.roster_status.setText(text)
 
     def set_roster_warning(self, text: str | None) -> None:
         """Show a warning about the chosen roster, or hide it with None."""
@@ -1021,6 +1045,7 @@ class ScanPage(QWidget):
             self.roster_widget,
             self.sensitivity_slider,
             self.sample_roster_button,
+            self.exam_roster_button,
             self.reset_button,
         ):
             widget.setEnabled(editable)
@@ -1060,6 +1085,24 @@ class ScanPage(QWidget):
     def _emit_cancel_request(self) -> None:
         if self._busy and self._cancellable:
             self.cancel_requested.emit(self._operation_id)
+
+
+def roster_summary_text(preview: RosterPreview) -> str:
+    """'24명 읽음 · 학번 B열, 이름 C열' so a wrong column shows at a glance."""
+    columns = preview.columns
+    return f"{preview.students}명 읽음 · 학번 {columns.id_letter}열, 이름 {columns.name_letter}열"
+
+
+def roster_warning_text(preview: RosterPreview) -> str | None:
+    """Problems of a readable roster: rows sharing an ID and rows without a valid one."""
+    parts = [duplicate_rows_text(preview.duplicate_rows)]
+    if not preview.students:
+        parts.append("명단에 학번이 있는 학생이 없습니다. 고른 파일과 첫 시트를 확인하세요.")
+    if preview.invalid_rows:
+        shown = ", ".join(f"{row}행" for row in preview.invalid_rows[:5])
+        more = f" 외 {len(preview.invalid_rows) - 5}행" if len(preview.invalid_rows) > 5 else ""
+        parts.append(f"학번이 8자리 숫자가 아닌 줄은 쓰지 않습니다: {shown}{more}.")
+    return "\n".join(part for part in parts if part) or None
 
 
 def duplicate_rows_text(groups: tuple[tuple[int, ...], ...]) -> str | None:

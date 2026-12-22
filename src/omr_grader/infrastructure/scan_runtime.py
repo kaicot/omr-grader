@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import tempfile
 import uuid
 from collections.abc import Callable
@@ -67,10 +66,11 @@ from omr_grader.infrastructure.result_layout import (
     result_base_name,
     safe_exam_name,
 )
+from omr_grader.infrastructure.roster_history import EXAM_ROSTER_PREFIX, read_exam_roster
 from omr_grader.infrastructure.session_store import SessionStore
 from omr_grader.ingestion.images import ScanInput, enumerate_image_folder, enumerate_image_paths
 from omr_grader.ingestion.pdf import PdfInput, enumerate_pdf
-from omr_grader.ingestion.roster import NORMALIZATION_VERSION, import_roster
+from omr_grader.ingestion.roster import NORMALIZATION_VERSION, import_roster, roster_reason
 from omr_grader.recognition.pipeline import (
     PdfPageInput,
     PipelineFailure,
@@ -91,45 +91,8 @@ def _error(code: str, field: str) -> Err:
     return Err((ErrorInfo(code, f"error.{code.lower()}", field),))
 
 
-_ROSTER_UNREADABLE = (
-    "명단 파일을 읽지 못했습니다. 첫 시트의 첫 줄이 '연번 · 학번 · 이름' 세 칸인지 확인하고, "
-    "Excel로 열어 다시 저장한 뒤 시도하세요. 명단 없이도 인식할 수 있습니다."
-)
-_ROSTER_WITHOUT = " 명단 없이도 인식할 수 있습니다."
-_ROSTER_COLUMNS = {"A": "연번", "B": "학번", "C": "이름"}
-_ROSTER_CELL = re.compile(r"([ABC])([0-9]+)")
-
-
-def _roster_reason(code: str, field: str | None) -> str:
-    """Say what is wrong with the roster, and where, in the teacher's terms."""
-    cell = _ROSTER_CELL.fullmatch(field or "")
-    if code == "XLSX_CELL_TYPE" and cell is not None:
-        column, row = cell.groups()
-        return (
-            f"명단 {row}행 {column}칸({_ROSTER_COLUMNS[column]})을 읽지 못했습니다. 연번 · 학번은"
-            " 숫자나 글자로, 이름은 글자로 적어 주세요." + _ROSTER_WITHOUT
-        )
-    if code == "XLSX_FORMULA_FORBIDDEN":
-        where = f" {field} 칸" if cell is not None else ""
-        return (
-            f"명단{where}에 수식이 있습니다. 수식을 값으로 바꿔 저장한 뒤 다시 고르세요."
-            + _ROSTER_WITHOUT
-        )
-    if code == "XLSX_HEADERS_INVALID":
-        return (
-            "명단 첫 시트의 첫 줄이 '연번 · 학번 · 이름' 세 칸이 아닙니다. 첫 줄을 이렇게 고친 뒤"
-            " 다시 고르세요." + _ROSTER_WITHOUT
-        )
-    if code == "XLSX_DIMENSION_QUOTA":
-        return (
-            "명단 첫 시트는 연번 · 학번 · 이름 세 칸만 써야 합니다(10만 줄까지). 오른쪽에 다른 칸이 있으면"
-            " 지운 뒤 다시 고르세요." + _ROSTER_WITHOUT
-        )
-    return _ROSTER_UNREADABLE
-
-
 def _roster_failure(code: str, site: str | None = None, field: str | None = None) -> Err:
-    context: dict[str, str | int | bool | None] = {"reason": _roster_reason(code, field)}
+    context: dict[str, str | int | bool | None] = {"reason": roster_reason(code, field)}
     if site is not None:
         context["site"] = site
     return Err((ErrorInfo(code, f"error.{code.lower()}", "roster_path", context=context),))
@@ -509,6 +472,10 @@ class ScanRuntime:
                 RosterSnapshot(
                     1, RosterSnapshotKind.NONE, None, None, None, NORMALIZATION_VERSION, (), ()
                 )
+            )
+        if command.roster_path.startswith(EXAM_ROSTER_PREFIX):
+            return read_exam_roster(
+                self._sessions, command.roster_path.removeprefix(EXAM_ROSTER_PREFIX)
             )
         # The scan DTO freezes only a path; the roster import contract uses its first worksheet.
         from openpyxl import load_workbook
