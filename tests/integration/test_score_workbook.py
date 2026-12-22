@@ -160,6 +160,7 @@ def test_score_book_rejects_collisions_and_leaves_no_partial_file(tmp_path, monk
 SCORE_SHEETS = [
     "채점결과",
     "결과OX",
+    "시험 요약",
     "문항 분석",
     RESPONSE_SHEET_NAME,
     "판독 근거",

@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import contextlib
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 from zipfile import BadZipFile
 
 from openpyxl import Workbook, load_workbook
@@ -42,6 +43,7 @@ _RESERVED_NAMES = frozenset(
         "합계", "미달 과목 수", "판정", "미달 과목",
     }
 )
+_Config = TypeVar("_Config")
 _PART_TEXT = re.compile(r"(?:파트\s*)?(\d+)")
 _PERCENT_TEXT = re.compile(r"(\d+(?:\.\d+)?)\s*%")
 
@@ -83,7 +85,7 @@ class SubjectConfig:
         return tuple(sorted({item.part for subject in self.subjects for item in subject.ranges}))
 
 
-def _problem(reason: str, field: str | None = None) -> ErrorInfo:
+def config_problem(reason: str, field: str | None = None) -> ErrorInfo:
     return ErrorInfo(
         "SUBJECT_CONFIG_INVALID",
         "error.subject_config_invalid",
@@ -93,7 +95,7 @@ def _problem(reason: str, field: str | None = None) -> ErrorInfo:
 
 
 def _fail(reason: str, field: str | None = None) -> Err:
-    return Err((_problem(reason, field),))
+    return Err((config_problem(reason, field),))
 
 
 def _whole_number(value: object) -> int | None:
@@ -139,13 +141,24 @@ def _data_rows(sheet: Any, width: int) -> list[tuple[int, tuple[object, ...]]]:
     return rows
 
 
-def _parse_subjects(sheet: Any) -> Result[tuple[Subject, ...]]:
+def parse_ranges(
+    sheet: Any,
+    sheet_name: str = SUBJECT_SHEET_NAME,
+    headers: tuple[str, ...] = SUBJECT_HEADERS,
+    reserved: frozenset[str] = _RESERVED_NAMES,
+) -> Result[tuple[Subject, ...]]:
+    """Named question ranges, one per row; rows with the same name are joined.
+
+    ``headers`` starts with the name column.  Without a 파트 column every range is in part 1.
+    """
+    name_header, has_part = headers[0], "파트" in headers
+    noun = name_header.removesuffix("명")
     max_row = getattr(sheet, "max_row", 0) or 0
     max_column = getattr(sheet, "max_column", 0) or 0
     if max_row > MAX_ROWS or max_column > MAX_COLUMNS:
-        return _fail(f"'{SUBJECT_SHEET_NAME}' 시트가 너무 큽니다.", SUBJECT_SHEET_NAME)
+        return _fail(f"'{sheet_name}' 시트가 너무 큽니다.", sheet_name)
     header = next(sheet.iter_rows(min_row=1, max_row=1, values_only=True), ())
-    columns = _header_columns(tuple(header), SUBJECT_HEADERS, SUBJECT_SHEET_NAME)
+    columns = _header_columns(tuple(header), headers, sheet_name)
     if isinstance(columns, Err):
         return columns
     problems: list[ErrorInfo] = []
@@ -153,40 +166,44 @@ def _parse_subjects(sheet: Any) -> Result[tuple[Subject, ...]]:
     seen: dict[int, list[tuple[int, int, int]]] = {}
     width = max(columns.values()) + 1
     for number, cells in _data_rows(sheet, width):
-        where = f"{SUBJECT_SHEET_NAME} {number}행"
-        name = _text(cells[columns["과목명"]])
-        part = _part_number(cells[columns["파트"]])
+        where = f"{sheet_name} {number}행"
+        name = _text(cells[columns[name_header]])
+        part = _part_number(cells[columns["파트"]]) if has_part else 1
         first = _whole_number(cells[columns["시작문항"]])
         last = _whole_number(cells[columns["끝문항"]])
         if name is None:
-            problems.append(_problem(f"{where}: 과목명이 비어 있습니다.", where))
+            problems.append(config_problem(f"{where}: {name_header}이 비어 있습니다.", where))
             continue
-        if len(name) > MAX_SUBJECT_NAME_LENGTH or name in _RESERVED_NAMES:
+        if len(name) > MAX_SUBJECT_NAME_LENGTH or name in reserved:
             problems.append(
-                _problem(f"{where}: 과목명 '{name}'은(는) 쓸 수 없는 이름입니다.", where)
+                config_problem(
+                    f"{where}: {name_header} '{name}'은(는) 쓸 수 없는 이름입니다"
+                    f"({MAX_SUBJECT_NAME_LENGTH}자까지).",
+                    where,
+                )
             )
             continue
         if part is None or not 1 <= part <= MAX_PARTS:
             problems.append(
-                _problem(f"{where}: 파트는 1~{MAX_PARTS} 사이의 숫자(예: 파트1)여야 합니다.", where)
+                config_problem(f"{where}: 파트는 1~{MAX_PARTS} 사이의 숫자(예: 파트1)여야 합니다.", where)
             )
             continue
         if first is None or last is None:
-            problems.append(_problem(f"{where}: 시작문항과 끝문항은 숫자여야 합니다.", where))
+            problems.append(config_problem(f"{where}: 시작문항과 끝문항은 숫자여야 합니다.", where))
             continue
         if not (1 <= first <= 100 and 1 <= last <= 100):
-            problems.append(_problem(f"{where}: 문항 번호는 1~100 사이여야 합니다.", where))
+            problems.append(config_problem(f"{where}: 문항 번호는 1~100 사이여야 합니다.", where))
             continue
         if first > last:
-            problems.append(_problem(f"{where}: 시작문항이 끝문항보다 큽니다.", where))
+            problems.append(config_problem(f"{where}: 시작문항이 끝문항보다 큽니다.", where))
             continue
         clash = next(
             (item for item in seen.get(part, []) if first <= item[1] and item[0] <= last), None
         )
         if clash is not None:
             problems.append(
-                _problem(
-                    f"{where}: 파트{part}의 {first}~{last}번이 {clash[2]}행의 "
+                config_problem(
+                    f"{where}: {f'파트{part}의 ' if has_part else ''}{first}~{last}번이 {clash[2]}행의 "
                     f"{clash[0]}~{clash[1]}번과 겹칩니다.",
                     where,
                 )
@@ -197,9 +214,9 @@ def _parse_subjects(sheet: Any) -> Result[tuple[Subject, ...]]:
     if problems:
         return Err(tuple(problems[:MAX_REPORTED_PROBLEMS]))
     if not by_name:
-        return _fail(f"'{SUBJECT_SHEET_NAME}' 시트에 과목이 없습니다.", SUBJECT_SHEET_NAME)
+        return _fail(f"'{sheet_name}' 시트에 {noun}{'이' if has_part else '가'} 없습니다.", sheet_name)
     if len(by_name) > MAX_SUBJECTS:
-        return _fail(f"과목은 {MAX_SUBJECTS}개까지 쓸 수 있습니다.", SUBJECT_SHEET_NAME)
+        return _fail(f"{noun}은(는) {MAX_SUBJECTS}개까지 쓸 수 있습니다.", sheet_name)
     return Ok(
         tuple(
             Subject(name, tuple(sorted(ranges, key=lambda item: (item.part, item.first))))
@@ -260,19 +277,19 @@ def _parse_criteria(sheet: Any) -> Result[PassCriteria]:
         item = _text(values[columns["항목"]])
         raw = values[columns["기준(%)"]]
         if item not in (TOTAL_CRITERION, PER_SUBJECT_CRITERION):
-            problems.append(_problem(f"{where}: 항목은 '총점' 또는 '과목별'이어야 합니다.", where))
+            problems.append(config_problem(f"{where}: 항목은 '총점' 또는 '과목별'이어야 합니다.", where))
             continue
         if item in found:
-            problems.append(_problem(f"{where}: '{item}' 항목이 두 번 나옵니다.", where))
+            problems.append(config_problem(f"{where}: '{item}' 항목이 두 번 나옵니다.", where))
             continue
         percent = _criterion_percent(
             raw, getattr(cells[columns["기준(%)"]], "number_format", None)
         )
         if isinstance(percent, str):
-            problems.append(_problem(f"{where}: {percent}", where))
+            problems.append(config_problem(f"{where}: {percent}", where))
             continue
         if not percent.is_finite() or not 0 <= percent <= 100:
-            problems.append(_problem(f"{where}: 기준(%)은 0~100 사이여야 합니다.", where))
+            problems.append(config_problem(f"{where}: 기준(%)은 0~100 사이여야 합니다.", where))
             continue
         found[item] = percent
     if problems:
@@ -280,8 +297,8 @@ def _parse_criteria(sheet: Any) -> Result[PassCriteria]:
     return Ok(PassCriteria(found.get(TOTAL_CRITERION), found.get(PER_SUBJECT_CRITERION)))
 
 
-def parse_subject_config_bytes(data: bytes) -> Result[SubjectConfig]:
-    """Validate one workbook byte snapshot into a ``SubjectConfig``."""
+def read_config_book(data: bytes, read: Callable[[Any], Result[_Config]]) -> Result[_Config]:
+    """Open one workbook byte snapshot safely and hand it to ``read``."""
     package = _package_bytes(data)
     if isinstance(package, Err):
         return _fail(
@@ -295,23 +312,32 @@ def parse_subject_config_bytes(data: bytes) -> Result[SubjectConfig]:
     except (BadZipFile, InvalidFileException, OSError):
         return _fail("엑셀 파일을 열 수 없습니다.")
     try:
-        if SUBJECT_SHEET_NAME not in workbook.sheetnames:
-            return _fail(f"'{SUBJECT_SHEET_NAME}' 시트가 없습니다.", SUBJECT_SHEET_NAME)
-        subjects = _parse_subjects(workbook[SUBJECT_SHEET_NAME])
-        if isinstance(subjects, Err):
-            return subjects
-        criteria: Result[PassCriteria] = Ok(PassCriteria())
-        if CRITERIA_SHEET_NAME in workbook.sheetnames:
-            criteria = _parse_criteria(workbook[CRITERIA_SHEET_NAME])
-        if isinstance(criteria, Err):
-            return criteria
-        return Ok(SubjectConfig(subjects.value, criteria.value))
+        return read(workbook)
     except (OSError, ValueError, KeyError):
         return _fail("엑셀 파일을 읽는 중 문제가 생겼습니다.")
     finally:
         if workbook is not None:
             with contextlib.suppress(OSError):
                 workbook.close()
+
+
+def _read_subject_config(workbook: Any) -> Result[SubjectConfig]:
+    if SUBJECT_SHEET_NAME not in workbook.sheetnames:
+        return _fail(f"'{SUBJECT_SHEET_NAME}' 시트가 없습니다.", SUBJECT_SHEET_NAME)
+    subjects = parse_ranges(workbook[SUBJECT_SHEET_NAME])
+    if isinstance(subjects, Err):
+        return subjects
+    criteria: Result[PassCriteria] = Ok(PassCriteria())
+    if CRITERIA_SHEET_NAME in workbook.sheetnames:
+        criteria = _parse_criteria(workbook[CRITERIA_SHEET_NAME])
+    if isinstance(criteria, Err):
+        return criteria
+    return Ok(SubjectConfig(subjects.value, criteria.value))
+
+
+def parse_subject_config_bytes(data: bytes) -> Result[SubjectConfig]:
+    """Validate one workbook byte snapshot into a ``SubjectConfig``."""
+    return read_config_book(data, _read_subject_config)
 
 
 def parse_subject_config(path: str) -> Result[SubjectConfig]:
@@ -371,7 +397,10 @@ __all__ = [
     "Subject",
     "SubjectConfig",
     "SubjectRange",
+    "config_problem",
+    "parse_ranges",
     "parse_subject_config",
     "parse_subject_config_bytes",
+    "read_config_book",
     "subject_config_sample_bytes",
 ]

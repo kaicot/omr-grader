@@ -57,6 +57,7 @@ _DASHBOARD_ACTIONS = frozenset(
         "open_folder",
         "refresh",
         "combine",
+        "report",
         "import_previous",
         "backup_all",
         "restore_all",
@@ -211,12 +212,17 @@ class DashboardPage(QWidget):
         self.refresh_button = self._button("새로고침", "dashboardRefreshButton", "refresh")
         self.combine_button = self._button("합산 성적표", "dashboardCombineButton", "combine")
         self.combine_button.setToolTip("체크한 시험(파트) 둘 이상을 학번 기준으로 합칩니다.")
+        self.report_button = self._button("개인별 결과지", "dashboardReportButton", "report")
+        self.report_button.setToolTip(
+            "체크한 시험의 학생별 결과지(PDF)를 만듭니다. 둘 이상 체크하면 파트를 합친 결과지입니다."
+        )
         for button in (
             self.backup_button,
             self.backup_all_button,
             self.restore_button,
             self.trash_button,
             self.combine_button,
+            self.report_button,
         ):
             actions.addWidget(button)
         actions.addStretch()
@@ -707,6 +713,7 @@ class DashboardPage(QWidget):
         self.combine_button.setEnabled(
             available and checked is not None and len(checked.session_ids) >= 2
         )
+        self.report_button.setEnabled(available and checked is not None)
         self.delete_button.setEnabled(writable and one)
         self.backup_button.setEnabled(writable and selected_count == 1)
         # A full backup only reads the exams, so a read-only install can make one too.

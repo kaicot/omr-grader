@@ -21,8 +21,9 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
 from omr_grader.application.dto import ScoreResult, ScoreSet
-from omr_grader.domain.attendance import absent_note, attendance
+from omr_grader.domain.attendance import Attendance, absent_note, attendance
 from omr_grader.domain.enums import KeyQuestionStatus, StudentIdStatus
+from omr_grader.domain.exam_statistics import exam_statistics
 from omr_grader.domain.grading import CORRECT, INCORRECT, REVIEW, question_outcomes
 from omr_grader.domain.models import (
     AnswerKeyEntry,
@@ -50,6 +51,7 @@ from .response_book import (
     write_effective_response_sheet,
 )
 from .schemas import RESPONSE_SHEET_NAME, question_count, question_headers
+from .summary_sheet import ItemFinding, SummaryInput, write_summary_sheet
 
 _SCORE_HEAD = ("순번", "학번", "이름", "총점", "석차")
 _FINAL_TAIL = ("수정여부", "수정문항", "확정일시")
@@ -307,7 +309,13 @@ def _write(
         _mark_outcomes(outcome_sheet, outcome_sheet.max_row, shown)
     style_header_row(chosen_sheet, _FREEZE_PANES)
     style_header_row(outcome_sheet, _FREEZE_PANES)
-    _write_item_analysis(workbook, ordered, outcomes_by_student, key, scores_by_work_item)
+    findings = _write_item_analysis(
+        workbook, ordered, outcomes_by_student, key, scores_by_work_item
+    )
+    _write_summary(
+        workbook, ordered, outcomes_by_student, key, scores, absence, bool(roster), failed_pages,
+        findings,
+    )
     # The raw responses in the importable 응답원본 layout, so this one book can also start a
     # new exam through '응답 엑셀로 시작'.
     response_questions = write_effective_response_sheet(
@@ -586,8 +594,12 @@ def _write_item_analysis(
     outcomes_by_student: Sequence[tuple[str, ...]],
     key: AnswerKeySnapshot,
     scores_by_work_item: Mapping[str, ScoreResult],
-) -> None:
-    """One row per asked question: correct rate, choice counts and discrimination."""
+) -> tuple[ItemFinding, ...]:
+    """One row per asked question: correct rate, choice counts and discrimination.
+
+    Returns what the 시험 요약 sheet repeats: the rates and why questions are marked.
+    """
+    findings: list[ItemFinding] = []
     sheet = workbook.create_sheet(_ITEM_SHEET_NAME)
     sheet.append(list(_ITEM_HEADERS))
     groups = _discrimination_groups(ordered, scores_by_work_item)
@@ -598,12 +610,68 @@ def _write_item_analysis(
         choices = [response.answers[index].choices for response in ordered]
         values = _item_row(entry, outcomes, choices, groups)
         sheet.append(values)
-        _mark_item_row(sheet, sheet.max_row, entry, values, outcomes.count(CORRECT))
+        reasons = _mark_item_row(sheet, sheet.max_row, entry, values, outcomes.count(CORRECT))
+        everyone = entry.status is KeyQuestionStatus.ALL
+        rate = cast("float | None", values[_RATE_COLUMN - 1])
+        findings.append(ItemFinding(entry.question, None if everyone else rate, reasons))
         sheet.cell(sheet.max_row, _RATE_COLUMN).number_format = "0.0"
         sheet.cell(sheet.max_row, _DISCRIMINATION_COLUMN).number_format = "0.00"
     for cell in sheet[1]:
         cell.font = _HEADER_FONT
     sheet.freeze_panes = "A2"
+    return tuple(findings)
+
+
+def _write_summary(
+    workbook: Workbook,
+    ordered: Sequence[EffectiveResponse],
+    outcomes_by_student: Sequence[tuple[str, ...]],
+    key: AnswerKeySnapshot,
+    scores: ScoreSet,
+    absence: Attendance,
+    has_roster: bool,
+    failed_pages: int,
+    findings: tuple[ItemFinding, ...],
+) -> None:
+    """The 시험 요약 sheet, right after the two sheets that list the students."""
+    score_of = {row.work_item_id: row.score for row in scores.rows}
+    totals: list[Decimal] = []
+    item_scores: list[list[Decimal]] = []
+    # Questions everyone gets, or worth nothing, tell nothing about how consistent scores are.
+    telling = [
+        (index, Decimal(entry.points))
+        for index, entry in enumerate(key.entries)
+        if entry.status not in (KeyQuestionStatus.UNASKED, KeyQuestionStatus.ALL)
+        and Decimal(entry.points) > 0
+    ]
+    for response, outcomes in zip(ordered, outcomes_by_student, strict=True):
+        total = score_of[response.work_item_id]
+        if total is None:
+            continue
+        totals.append(total)
+        item_scores.append(
+            [points if outcomes[index] == CORRECT else Decimal(0) for index, points in telling]
+        )
+    write_summary_sheet(
+        workbook,
+        2,
+        SummaryInput(
+            len(ordered),
+            len(absence.absent),
+            absence.unresolved_sheets,
+            has_roster,
+            len(ordered) - len(totals),
+            failed_pages,
+            scores.maximum_score,
+            scores.statistics.average_score,
+            scores.statistics.highest_score,
+            scores.statistics.lowest_score,
+            exam_statistics(
+                totals, scores.maximum_score, [points for _, points in telling], item_scores
+            ),
+            findings,
+        ),
+    )
 
 
 def _discrimination_groups(
@@ -665,20 +733,23 @@ def _choice_count(choices: Sequence[tuple[int, ...]], scored: Sequence[int], num
 
 def _mark_item_row(
     sheet: Worksheet, row: int, entry: AnswerKeyEntry, values: Sequence[object], correct: int
-) -> None:
+) -> tuple[str, ...]:
     """Yellow for a correct rate under 30%, a wrong choice picked more than the answer, 변별도 <= 0.
 
-    Everyone-correct questions are never marked.
+    Everyone-correct questions are never marked.  Returns the reasons in words.
     """
     if entry.status is KeyQuestionStatus.ALL:
-        return
+        return ()
+    reasons: list[str] = []
     rate = values[_RATE_COLUMN - 1]
     if isinstance(rate, float) and rate < _LOW_RATE_PERCENT:
         mark_review(sheet.cell(row, _RATE_COLUMN))
+        reasons.append("정답률 30% 미만")
     for number in range(1, 6):
         count = values[_RATE_COLUMN - 1 + number]
         if number not in entry.answer.choices and cast(int, count) > correct:
             mark_review(sheet.cell(row, _RATE_COLUMN + number))
+            reasons.append(f"정답보다 {number}번을 많이 고름({count}명)")
     discrimination = values[_DISCRIMINATION_COLUMN - 1]
     # A question everyone answered right separates nobody; its 0 is not a warning sign.
     all_right = isinstance(rate, float) and rate >= 100
@@ -686,6 +757,8 @@ def _mark_item_row(
         discrimination < 0 or (discrimination == 0 and not all_right)
     ):
         mark_review(sheet.cell(row, _DISCRIMINATION_COLUMN))
+        reasons.append(f"변별도 {discrimination:.2f}")
+    return tuple(reasons)
 
 
 def _write_evidence(

@@ -89,6 +89,7 @@ from omr_grader.infrastructure.full_backup import (
 )
 from omr_grader.infrastructure.profile_store import ProfileCatalogItem
 from omr_grader.infrastructure.roster_history import EXAM_ROSTER_PREFIX, RosterChoice
+from omr_grader.infrastructure.student_reports import StudentReportRequest, StudentReportSummary
 from omr_grader.infrastructure.update_check import (
     RELEASES_PAGE_URL,
     ReleaseInfo,
@@ -122,6 +123,7 @@ from omr_grader.ui.settings_page import (
     SettingsPageRequest,
     SettingsProfileCandidate,
 )
+from omr_grader.ui.student_report_dialog import StudentReportDialog
 from omr_grader.ui.worker_bridge import CancelHook, Operation, WorkerBridge, WorkerError
 
 ProfilePicker = Callable[[], ImportSelection | None]
@@ -230,6 +232,9 @@ class ServicePorts:
     data_dir: Path | None = None
     combined_export: Callable[[tuple[str, ...], str | None, str], Result[object]] | None = None
     subject_sample: Callable[[str], Result[None]] | None = None
+    # 개인별 결과지 (PDF) and the sample of its 시험 범위 workbook.
+    student_reports: Callable[[StudentReportRequest], Result[StudentReportSummary]] | None = None
+    range_sample: Callable[[str], Result[None]] | None = None
     # Update check: GitHub request (run off the GUI thread) and the stored preference.
     update_fetch: Callable[[], Result[ReleaseInfo]] | None = None
     update_prefs_load: Callable[[], UpdatePreferences] | None = None
@@ -441,6 +446,7 @@ def _error_context(error: object) -> dict[str, object]:
 
 # Said when an action is asked for while another one still runs.
 _BUSY_TITLE = "작업 중"
+_REPORT_TITLE = "개인별 결과지"
 _BUSY_TEXT = "다른 작업이 끝난 뒤 다시 시도하세요."
 # Diagnostics that only mean the list was rebuilt; the exam list is right, so they are logged
 # but never shown over a finished action's message.
@@ -502,6 +508,7 @@ class AppController(QObject):
         self._pending_navigation_page: int | None = None
         self._form_confirm_factory: FormConfirmFactory = FormConfirmDialog
         self._combined_dialog_factory = CombinedReportDialog
+        self._report_dialog_factory = StudentReportDialog
         self._form_detection_paths: tuple[str, ...] | None = None
         self._form_detection_stale = False
         self._form_detection_choices = 0
@@ -777,6 +784,9 @@ class AppController(QObject):
     def _handle_dashboard_request(
         self, request: DashboardRequest | DashboardGlobalRequest
     ) -> None:
+        if request.action == "report" and isinstance(request, DashboardRequest):
+            self._make_student_reports(request.selection)
+            return
         if request.action == "combine" and isinstance(request, DashboardRequest):
             self._combine_from_dashboard(request.selection)
             return
@@ -892,7 +902,9 @@ class AppController(QObject):
             self.main_window.show_error_dialog("합산 성적표", _error_text(self._unavailable()))
             return
         dialog = self._combined_dialog_factory(entries, self.main_window)
-        dialog.sample_requested.connect(self._save_subject_sample)
+        dialog.sample_requested.connect(
+            partial(self._save_sample, self.services.subject_sample, "과목 구성")
+        )
         accepted = dialog.exec() == QDialog.DialogCode.Accepted
         choice = dialog.choice
         dialog.deleteLater()
@@ -918,14 +930,69 @@ class AppController(QObject):
             )
         self.main_window.show_result_dialog("합산 성적표", "\n".join(lines), destination)
 
-    def _save_subject_sample(self, path: str) -> None:
-        write = self.services.subject_sample
+    def _make_student_reports(self, selection: DashboardSelection) -> None:
+        """Ask what the reports show and where they go, then make them."""
+        if self._worker_active():
+            self._refuse_busy()
+            return
+        entries = tuple(
+            entry
+            for session_id in selection.session_ids
+            if (entry := self.dashboard_page.model.entry_for(session_id)) is not None
+        )
+        make = self.services.student_reports
+        if make is None or not entries:
+            self.main_window.show_error_dialog(_REPORT_TITLE, _error_text(self._unavailable()))
+            return
+        dialog = self._report_dialog_factory(entries, self.main_window)
+        write, kind = (
+            (self.services.subject_sample, "과목 구성")
+            if dialog.combined
+            else (self.services.range_sample, "시험 범위")
+        )
+        dialog.sample_requested.connect(partial(self._save_sample, write, kind))
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        request = dialog.request
+        dialog.deleteLater()
+        if not accepted or request is None:
+            return
+        self._start_desktop_action(
+            self.dashboard_page,
+            partial(make, request),
+            partial(self._finish_student_reports, separate=request.separate),
+            self.dashboard_page.set_busy,
+            kind="dashboard-action",
+        )
+
+    def _finish_student_reports(self, result: object, *, separate: bool) -> None:
+        if not isinstance(result, StudentReportSummary):
+            return
+        lines = [f"개인별 결과지 {result.reports}명분을 저장했습니다.", result.path]
+        if result.skipped:
+            lines += ["", "만들지 않은 결과지"]
+            lines += [
+                f"· {reason} {count}{'명' if '학생' in reason else '장'}"
+                for reason, count in result.skipped
+            ]
+        if result.uncovered:
+            lines += [
+                "",
+                f"엑셀의 어느 범위에도 들지 않은 문항이 {result.uncovered}개 있습니다. "
+                "점수에는 들어가지만 범위별 결과에는 나오지 않습니다.",
+            ]
+        self.main_window.show_result_dialog(
+            _REPORT_TITLE, "\n".join(lines), result.path, "폴더 열기" if separate else "파일 열기"
+        )
+
+    def _save_sample(
+        self, write: Callable[[str], Result[None]] | None, kind: str, path: str
+    ) -> None:
         result = Err((self._unavailable(),)) if write is None else write(path)
         if isinstance(result, Err):
             self.main_window.show_error_dialog("샘플 저장", _error_text(result.errors[0]))
         else:
             self.main_window.show_result_dialog(
-                "샘플 저장", f"과목 구성 샘플을 저장했습니다.\n{path}", path
+                "샘플 저장", f"{kind} 샘플을 저장했습니다.\n{path}", path
             )
 
     def _update_prefs(self) -> UpdatePreferences:

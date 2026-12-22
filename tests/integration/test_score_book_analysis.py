@@ -138,6 +138,7 @@ def test_final_book_carries_the_same_analysis_sheet_after_the_outcome_sheet(tmp_
     assert book.sheetnames == [
         "최종성적표",
         "결과OX",
+        "시험 요약",
         "문항 분석",
         RESPONSE_SHEET_NAME,
         "판독 근거",

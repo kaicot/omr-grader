@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPalette, QPen, QPolygonF
 from PySide6.QtWidgets import QApplication, QProxyStyle, QStyle, QStyleOption, QWidget
 
@@ -137,7 +137,7 @@ def tokens_for(theme: Theme | str) -> ThemeTokens:
 
 
 class _TokenProxyStyle(QProxyStyle):
-    """Paint checkbox indicators from active theme tokens."""
+    """Paint checkbox and radio indicators from active theme tokens."""
 
     def __init__(self, tokens: ThemeTokens) -> None:
         super().__init__()
@@ -152,6 +152,8 @@ class _TokenProxyStyle(QProxyStyle):
         if metric in {
             QStyle.PixelMetric.PM_IndicatorWidth,
             QStyle.PixelMetric.PM_IndicatorHeight,
+            QStyle.PixelMetric.PM_ExclusiveIndicatorWidth,
+            QStyle.PixelMetric.PM_ExclusiveIndicatorHeight,
         }:
             return 18
         return super().pixelMetric(metric, option, widget)
@@ -163,7 +165,8 @@ class _TokenProxyStyle(QProxyStyle):
         painter: QPainter,
         widget: QWidget | None = None,
     ) -> None:
-        if element not in {
+        radio = element == QStyle.PrimitiveElement.PE_IndicatorRadioButton
+        if not radio and element not in {
             QStyle.PrimitiveElement.PE_IndicatorCheckBox,
             QStyle.PrimitiveElement.PE_IndicatorItemViewItemCheck,
         }:
@@ -187,6 +190,14 @@ class _TokenProxyStyle(QProxyStyle):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setPen(QPen(QColor(border), 2))
         painter.setBrush(QColor(background))
+        if radio:
+            painter.drawEllipse(rect)
+            if checked:
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(self._tokens.check_icon_color))
+                painter.drawEllipse(QRectF(rect).center(), 4, 4)
+            painter.restore()
+            return
         painter.drawRoundedRect(rect, 3, 3)
         if checked:
             pen = QPen(QColor(self._tokens.check_icon_color), 2.2)
@@ -502,6 +513,7 @@ def stylesheet_for(theme: Theme | str) -> str:
         QPushButton#dashboardBackupButton, QPushButton#dashboardBackupAllButton,
         QPushButton#dashboardRestoreButton,
         QPushButton#dashboardTrashButton, QPushButton#dashboardCombineButton,
+        QPushButton#dashboardReportButton,
         QPushButton#dashboardDetailButton, QPushButton#dashboardDeleteButton,
         QPushButton#dashboardGradeButton, QPushButton#dashboardOpenBookButton,
         QPushButton#dashboardOpenFolderButton, QPushButton#dashboardRefreshButton,
@@ -513,6 +525,7 @@ def stylesheet_for(theme: Theme | str) -> str:
         QPushButton#dashboardBackupButton:hover, QPushButton#dashboardBackupAllButton:hover,
         QPushButton#dashboardRestoreButton:hover,
         QPushButton#dashboardTrashButton:hover, QPushButton#dashboardCombineButton:hover,
+        QPushButton#dashboardReportButton:hover,
         QPushButton#dashboardDetailButton:hover, QPushButton#dashboardDeleteButton:hover,
         QPushButton#dashboardGradeButton:hover, QPushButton#dashboardOpenBookButton:hover,
         QPushButton#dashboardOpenFolderButton:hover, QPushButton#dashboardRefreshButton:hover,

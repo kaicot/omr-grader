@@ -202,6 +202,7 @@ def load_part_scores(
             item[0],
         ),
     )
+    fixed = {fix.work_item_id for fix in snapshot.id_fixes}
     rows = tuple(
         PartStudent(
             student.student_id,
@@ -210,12 +211,14 @@ def load_part_scores(
             student.earned,
             student.source_label,
             serials[snapshot.shown_responses[position].work_item_id],
+            not listed
+            or (student.student_id or "") in names
+            or snapshot.shown_responses[position].work_item_id in fixed,
         )
         for position, student in ordered
     )
     # 미응시 follows the part's own score book: only an imported roster counts, and sheets
     # whose owner is not known yet keep a missing student under 확인 필요.
-    fixed = {fix.work_item_id for fix in snapshot.id_fixes}
     unresolved = attendance(
         listed,
         (
@@ -238,7 +241,7 @@ def load_part_scores(
     )
 
 
-def _check_config(config: SubjectConfig, part_count: int) -> Err | None:
+def check_config(config: SubjectConfig, part_count: int) -> Err | None:
     missing = [number for number in config.part_numbers() if number > part_count]
     if not missing:
         return None
@@ -271,7 +274,7 @@ def export_combined_report(
         if isinstance(parsed, Err):
             return parsed
         config = parsed.value
-        mismatch = _check_config(config, len(session_ids))
+        mismatch = check_config(config, len(session_ids))
         if mismatch is not None:
             return mismatch
     parts: list[PartScores] = []
@@ -342,6 +345,7 @@ def write_subject_config_sample(path: str) -> Result[None]:
 
 __all__ = [
     "CombinedReportSummary",
+    "check_config",
     "export_combined_report",
     "load_part_scores",
     "write_subject_config_sample",

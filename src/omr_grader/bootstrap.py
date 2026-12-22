@@ -462,6 +462,12 @@ def run(
     from omr_grader.infrastructure.roster_history import list_exam_rosters
     from omr_grader.infrastructure.scan_runtime import ScanRuntime, bind_scan_runtime
     from omr_grader.infrastructure.session_store import SessionCommitCoordinator, SessionStore
+    from omr_grader.infrastructure.student_reports import (
+        StudentReportRequest,
+        StudentReportSummary,
+        export_student_reports,
+        write_range_config_sample,
+    )
     from omr_grader.ui.app_controller import AppController, FreshResponseIntent, ServicePorts
     from omr_grader.ui.dashboard_model import DashboardSelection
     from omr_grader.ui.dashboard_page import DashboardGlobalRequest, DashboardRequest
@@ -469,6 +475,7 @@ def run(
     from omr_grader.ui.import_widgets import ImportKind, ImportSelection
     from omr_grader.ui.main_window import MainWindow
     from omr_grader.ui.scan_page import ScanPage
+    from omr_grader.ui.student_report_pdf import render_reports
     from omr_grader.workbooks.answer_key import write_answer_key_sample
     from omr_grader.workbooks.roster_sample import write_roster_sample
 
@@ -540,6 +547,7 @@ def run(
     dashboard_trash = None
     dashboard_trash_load = None
     combined_export = None
+    student_reports = None
     detail_load = None
     detail_preview = None
     detail_save = None
@@ -584,6 +592,14 @@ def run(
             return Ok(exported.value, exported.warnings)
 
         combined_export = export_combined
+
+        def make_student_reports(
+            request: StudentReportRequest,
+        ) -> Result[StudentReportSummary]:
+            issued = datetime.now().astimezone().strftime("%Y-%m-%d")
+            return export_student_reports(report_coordinator, request, render_reports, issued)
+
+        student_reports = make_student_reports
         repository = DashboardRepository(
             runtime_paths.data_dir / "dashboard_index.json",
             store.discover_active_committed_leases,
@@ -1408,6 +1424,8 @@ def run(
         data_dir=None if runtime_paths is None else runtime_paths.data_dir,
         combined_export=combined_export,
         subject_sample=write_subject_config_sample,
+        student_reports=student_reports,
+        range_sample=write_range_config_sample,
         response_import=response_import_service,
         grading=grading_service,
         grading_context=grading_context,

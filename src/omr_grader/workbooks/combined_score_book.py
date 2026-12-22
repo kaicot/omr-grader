@@ -80,6 +80,9 @@ class PartStudent:
     earned: tuple[Decimal | None, ...]
     source_label: str
     part_order: int
+    # False when the part has a roster, this ID is not on it and no teacher fixed the ID: the
+    # ID may be misread, so nothing personal is handed out for the sheet.
+    owner_known: bool = True
 
     @property
     def readable_id(self) -> str | None:
@@ -120,7 +123,7 @@ class CombinedCounts:
 
 
 @dataclass(frozen=True, slots=True)
-class _Row:
+class CombinedRow:
     student_id: str
     name: str
     part_totals: tuple[Decimal | None, ...]
@@ -131,6 +134,7 @@ class _Row:
     problems: tuple[str, ...]
     # Parts the student is on the roster of but has no sheet in, with nothing left to check.
     absent_parts: tuple[str, ...] = ()
+    owner_known: bool = True
 
     @property
     def complete(self) -> bool:
@@ -153,7 +157,7 @@ def _text(value: str) -> str:
     return escape_formula_text(value)
 
 
-def _validate(parts: Sequence[PartScores], subjects: SubjectConfig | None) -> None:
+def validate_parts(parts: Sequence[PartScores], subjects: SubjectConfig | None) -> None:
     if not parts:
         raise ValueError("at least one part is required")
     if len({part.label for part in parts}) != len(parts):
@@ -167,7 +171,7 @@ def _validate(parts: Sequence[PartScores], subjects: SubjectConfig | None) -> No
         raise ValueError("subject configuration refers to a part that is not selected")
 
 
-def _subject_max(subject: Subject, parts: Sequence[PartScores]) -> Decimal:
+def subject_maximum(subject: Subject, parts: Sequence[PartScores]) -> Decimal:
     total = Decimal(0)
     for item in subject.ranges:
         points = parts[item.part - 1].question_points
@@ -178,7 +182,7 @@ def _subject_max(subject: Subject, parts: Sequence[PartScores]) -> Decimal:
     return total
 
 
-def _whole_points(subject: Subject, parts: Sequence[PartScores]) -> bool:
+def whole_points(subject: Subject, parts: Sequence[PartScores]) -> bool:
     """Whether every asked question of the subject is worth a whole number of points."""
     return all(
         value == value.to_integral_value()
@@ -188,13 +192,13 @@ def _whole_points(subject: Subject, parts: Sequence[PartScores]) -> bool:
     )
 
 
-def _minimum(maximum: Decimal, percent: Decimal, whole: bool) -> Decimal:
+def minimum_score(maximum: Decimal, percent: Decimal, whole: bool) -> Decimal:
     """The lowest score that reaches ``percent`` of ``maximum``."""
     exact = percent * maximum / _HUNDRED
     return exact.to_integral_value(rounding=ROUND_CEILING) if whole else exact.normalize()
 
 
-def _reaches(earned: Decimal, maximum: Decimal, percent: Decimal) -> bool:
+def reaches(earned: Decimal, maximum: Decimal, percent: Decimal) -> bool:
     """The one comparison every verdict uses: ``earned`` is at least ``percent`` of ``maximum``."""
     return earned * _HUNDRED >= percent * maximum
 
@@ -212,9 +216,9 @@ def _subject_earned(subject: Subject, students: Sequence[PartStudent | None]) ->
     return total
 
 
-def _collect(
+def collect_rows(
     parts: Sequence[PartScores], subjects: SubjectConfig | None
-) -> tuple[list[_Row], list[tuple[PartScores, PartStudent]]]:
+) -> tuple[list[CombinedRow], list[tuple[PartScores, PartStudent]]]:
     unreadable: list[tuple[PartScores, PartStudent]] = []
     by_id: list[dict[str, list[PartStudent]]] = []
     for part in parts:
@@ -231,7 +235,7 @@ def _collect(
     ids = sat | {student_id for names in listed for student_id in names}
     config = subjects.subjects if subjects is not None else ()
     maximum = sum((part.maximum for part in parts), Decimal(0))
-    rows: list[_Row] = []
+    rows: list[CombinedRow] = []
     for student_id in ids:
         found = [grouped.get(student_id, []) for grouped in by_id]
         names = [item.name for group in found for item in group if item.name] + [
@@ -276,18 +280,18 @@ def _collect(
         if complete and subjects is not None and subjects.criteria.present:
             criteria = subjects.criteria
             assert total is not None
-            passed = criteria.total_percent is None or _reaches(
+            passed = criteria.total_percent is None or reaches(
                 total, maximum, criteria.total_percent
             )
             if criteria.per_subject_percent is not None:
                 per_subject = criteria.per_subject_percent
                 passed = passed and all(
                     earned is not None
-                    and _reaches(earned, _subject_max(subject, parts), per_subject)
+                    and reaches(earned, subject_maximum(subject, parts), per_subject)
                     for subject, earned in zip(config, points, strict=True)
                 )
         rows.append(
-            _Row(
+            CombinedRow(
                 student_id,
                 names[0] if names else "",
                 part_totals,
@@ -297,13 +301,14 @@ def _collect(
                 passed,
                 tuple(problems),
                 tuple(absent_parts),
+                all(item is None or item.owner_known for item in singles),
             )
         )
     # Teachers read by name in 가나다 order, then students without a name by student ID.
     rows.sort(key=lambda row: (not row.name, row.name, row.student_id))
     totals = [row.total for row in rows if row.total is not None]
     ranked = [
-        _Row(
+        CombinedRow(
             row.student_id,
             row.name,
             row.part_totals,
@@ -313,6 +318,7 @@ def _collect(
             row.passed,
             row.problems,
             row.absent_parts,
+            row.owner_known,
         )
         for row in rows
     ]
@@ -322,7 +328,7 @@ def _collect(
 
 def summarize_combined_scores(parts: Sequence[PartScores]) -> CombinedCounts:
     """How many students the combined report has and how many of them are complete."""
-    rows, unreadable = _collect(parts, None)
+    rows, unreadable = collect_rows(parts, None)
     complete = sum(row.complete for row in rows)
     absent = sum(row.absent for row in rows)
     return CombinedCounts(
@@ -357,7 +363,7 @@ def _write_result(
     workbook: Workbook,
     parts: Sequence[PartScores],
     subjects: SubjectConfig | None,
-    rows: Sequence[_Row],
+    rows: Sequence[CombinedRow],
 ) -> None:
     sheet = workbook.active
     if sheet is None:
@@ -430,7 +436,7 @@ def _write_subject_results(
     workbook: Workbook,
     parts: Sequence[PartScores],
     subjects: SubjectConfig,
-    rows: Sequence[_Row],
+    rows: Sequence[CombinedRow],
 ) -> None:
     """The first sheet when subjects are configured: one column per subject, the minimum
     scores above the students, below-minimum scores in orange and a red or green verdict."""
@@ -439,7 +445,7 @@ def _write_subject_results(
     per_subject = criteria.per_subject_percent
     total_percent = criteria.total_percent
     config = subjects.subjects
-    maxima = [_subject_max(subject, parts) for subject in config]
+    maxima = [subject_maximum(subject, parts) for subject in config]
     total_max = sum((part.maximum for part in parts), Decimal(0))
     sheet = workbook.create_sheet(
         SUBJECT_PASS_SHEET_NAME if judged else SUBJECT_SCORE_SHEET_NAME, 0
@@ -471,15 +477,15 @@ def _write_subject_results(
         _band(sheet, 3, "합격 최소 점수", width)
         if per_subject is not None:
             for column, (subject, maximum) in enumerate(zip(config, maxima, strict=True), 4):
-                sheet.cell(3, column, _minimum(maximum, per_subject, _whole_points(subject, parts)))
+                sheet.cell(3, column, minimum_score(maximum, per_subject, whole_points(subject, parts)))
         if total_percent is not None:
-            whole = all(_whole_points(subject, parts) for subject in config) and all(
+            whole = all(whole_points(subject, parts) for subject in config) and all(
                 value == value.to_integral_value()
                 for part in parts
                 for value in part.question_points
                 if value is not None
             )
-            sheet.cell(3, total_column, _minimum(total_max, total_percent, whole))
+            sheet.cell(3, total_column, minimum_score(total_max, total_percent, whole))
         first = 4
 
     complete = [row for row in rows if row.complete]
@@ -514,9 +520,9 @@ def _write_subject_results(
             for index, (earned, maximum) in enumerate(zip(row.subject_points, maxima, strict=True))
             if per_subject is not None
             and earned is not None
-            and not _reaches(earned, maximum, per_subject)
+            and not reaches(earned, maximum, per_subject)
         ]
-        total_short = total_percent is not None and not _reaches(
+        total_short = total_percent is not None and not reaches(
             row.total, total_max, total_percent
         )
         missed = [config[index].name for index in short]
@@ -560,7 +566,7 @@ def _write_subject_results(
                     footer,
                     4 + index,
                     sum(
-                        _reaches(row.subject_points[index] or Decimal(0), maximum, per_subject)
+                        reaches(row.subject_points[index] or Decimal(0), maximum, per_subject)
                         for row in complete
                     ),
                 )
@@ -679,7 +685,7 @@ def _write_subjects(
         ranges = ", ".join(
             f"{parts[item.part - 1].label} {item.first}~{item.last}번" for item in subject.ranges
         )
-        _append(sheet, [subject.name, ranges, _subject_max(subject, parts)])
+        _append(sheet, [subject.name, ranges, subject_maximum(subject, parts)])
     style_header_row(sheet, "A2")
     criteria = subjects.criteria
     if criteria.present:
@@ -702,8 +708,8 @@ def build_combined_score_book(
     from 1 in that order.  Raises ``ValueError`` for inconsistent input; the caller validates
     user-facing problems first.
     """
-    _validate(parts, subjects)
-    rows, unreadable = _collect(parts, subjects)
+    validate_parts(parts, subjects)
+    rows, unreadable = collect_rows(parts, subjects)
     workbook = Workbook()
     _write_result(workbook, parts, subjects, rows)
     if unreadable:
@@ -723,9 +729,16 @@ def build_combined_score_book(
 
 __all__ = [
     "CombinedCounts",
+    "CombinedRow",
     "PartScores",
     "PartStudent",
     "absent_text",
     "build_combined_score_book",
+    "collect_rows",
+    "minimum_score",
+    "reaches",
+    "subject_maximum",
     "summarize_combined_scores",
+    "validate_parts",
+    "whole_points",
 ]

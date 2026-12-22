@@ -676,12 +676,14 @@ class MainWindow(QMainWindow):
         box.addButton("확인", QMessageBox.ButtonRole.AcceptRole)
         box.open()
 
-    def show_result_dialog(self, title: str, message: str, path: str) -> None:
-        """Report a saved file with a button that opens it."""
+    def show_result_dialog(
+        self, title: str, message: str, path: str, open_text: str = "파일 열기"
+    ) -> None:
+        """Report a saved file or folder with a button that opens it."""
         box = QMessageBox(QMessageBox.Icon.Information, title, message, parent=self)
         box.setObjectName("actionResultDialog")
         box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        open_button = box.addButton("파일 열기", QMessageBox.ButtonRole.ActionRole)
+        open_button = box.addButton(open_text, QMessageBox.ButtonRole.ActionRole)
         box.addButton("닫기", QMessageBox.ButtonRole.RejectRole)
         open_button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(path)))
         box.open()
