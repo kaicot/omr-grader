@@ -12,7 +12,9 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from omr_grader.application.ports import CommittedSnapshotLease
+from omr_grader.application.dto import SnapshotRequest
+from omr_grader.application.ports import CommittedSnapshotLease, InternalSessionCoordinator
+from omr_grader.domain.enums import SnapshotPurpose
 from omr_grader.domain.errors import Err, ErrorInfo, Ok, Result
 from omr_grader.domain.models import (
     DashboardIndexEntry,
@@ -82,6 +84,21 @@ def project_dashboard_entry(
         )
     except (OSError, ValueError, TypeError, json.JSONDecodeError):
         return _error("DASHBOARD_SESSION_INVALID", "세션 메타데이터가 올바르지 않습니다.")
+
+
+def read_dashboard_entry(
+    coordinator: InternalSessionCoordinator, session_id: str, revision: int
+) -> Result[DashboardIndexEntry]:
+    """One exam's list row without reading the other exams."""
+    opened = coordinator.open_committed_snapshot(
+        SnapshotRequest(session_id, revision, SnapshotPurpose.COMBINED)
+    )
+    if isinstance(opened, Err):
+        return opened
+    try:
+        return project_dashboard_entry(opened.value)
+    finally:
+        opened.value.close()
 
 
 def _semantic_statistics(
@@ -224,5 +241,6 @@ __all__ = [
     "DashboardRepository",
     "project_dashboard_entry",
     "project_trash_entry",
+    "read_dashboard_entry",
     "trash_lister",
 ]

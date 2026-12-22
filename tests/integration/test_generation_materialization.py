@@ -104,8 +104,8 @@ def test_lifecycle_materialization_copies_only_immutable_or_audit_artifacts(
     assert _preserved_artifact(path, OperationKind.CORRECT) is preserved
 
 
-def test_finalization_preserves_the_last_score_workbook() -> None:
-    assert _preserved_artifact(
+def test_finalization_writes_the_score_workbook_again() -> None:
+    assert not _preserved_artifact(
         "260730_120000_채점결과_시험.xlsx", OperationKind.FINALIZE
     )
     assert not _preserved_artifact(

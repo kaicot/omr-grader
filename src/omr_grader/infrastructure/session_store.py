@@ -11,8 +11,10 @@ import os
 import re
 import shutil
 import stat
+import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -57,6 +59,7 @@ from omr_grader.domain.models import (
     DeleteTombstone,
     EffectiveResponse,
     IdentityRecord,
+    ManifestFile,
     ManifestSummary,
     RestoreProvenance,
     RosterSnapshot,
@@ -643,6 +646,14 @@ _LIFECYCLE_OPERATIONS = frozenset(
 )
 
 
+# Checking an exam's files: below this count a thread pool costs more than it saves.
+_PARALLEL_HASH_FILES = 16
+_HASH_THREADS = 6
+# How old a modification time must be before an unchanged one proves an unchanged file.
+_TIMESTAMP_SETTLED_NS = 2_000_000_000
+
+_MANIFEST_CACHE_SIZE = 1_000
+
 _CONTROL_FILES = frozenset(("session.json", "manifest.json"))
 _RESULT_VIEW_DIRS = (
     ("images", SOURCE_IMAGE_DIR),
@@ -961,7 +972,7 @@ def _preserved_artifact(path: str, operation: OperationKind) -> bool:
     ):
         return True
     kind = result_workbook_kind(path)
-    return kind == RESPONSE_KIND or (operation is OperationKind.FINALIZE and kind == SCORE_KIND)
+    return kind == RESPONSE_KIND
 
 
 class SessionStore:
@@ -985,6 +996,10 @@ class SessionStore:
         self._barrier = fault_barrier or (lambda _name: None)
         self._materializer = materializer or GenerationMaterializer()
         self._read_only = read_only
+        # Files whose hash matched in this run: path -> (size, mtime_ns, sha256).
+        self._verified: dict[str, tuple[int, int, str]] = {}
+        # Parsed manifests by the hash of their bytes, so one is parsed once however often read.
+        self._manifests: dict[str, SessionManifest] = {}
 
     @property
     def root(self) -> Path:
@@ -1172,16 +1187,66 @@ class SessionStore:
     def _manifest(self, generation: Path) -> tuple[SessionManifest, str]:
         manifest_path = generation / "manifest.json"
         payload = manifest_path.read_bytes()
-        return SessionManifest.from_dict(_json_object(json.loads(payload))), hashlib.sha256(
-            payload
-        ).hexdigest()
+        digest = hashlib.sha256(payload).hexdigest()
+        manifest = self._manifests.get(digest)
+        if manifest is None:
+            manifest = SessionManifest.from_dict(_json_object(json.loads(payload)))
+            if len(self._manifests) >= _MANIFEST_CACHE_SIZE:
+                self._manifests.clear()
+            self._manifests[digest] = manifest
+        return manifest, digest
 
     def _pointer(self, session: Path) -> CurrentPointer:
         return CurrentPointer.from_dict(_read_json_object(session / "CURRENT.json"))
 
+    def _verify_files(
+        self, files: Sequence[tuple[Path, ManifestFile]], *, trust_verified: bool
+    ) -> None:
+        """Check every file against its manifest entry; ``ValueError`` for the first mismatch.
+
+        With ``trust_verified`` a file this run already hashed is not read again while its size
+        and modification time stay the same.  Hashing releases the GIL, so files are read a few
+        at a time.
+        """
+
+        def verify(item: tuple[Path, ManifestFile]) -> bool:
+            file, entry = item
+            try:
+                before = os.lstat(file)
+            except OSError:
+                return False
+            if not stat.S_ISREG(before.st_mode) or before.st_size != entry.size:
+                return False
+            seen = (before.st_size, before.st_mtime_ns, entry.sha256)
+            if trust_verified and self._verified.get(str(file)) == seen:
+                return True
+            if _sha(file) != entry.sha256:
+                self._verified.pop(str(file), None)
+                return False
+            # A file written a moment ago could change again within the same timestamp.
+            if time.time_ns() - before.st_mtime_ns > _TIMESTAMP_SETTLED_NS:
+                self._verified[str(file)] = seen
+            return True
+
+        if len(files) < _PARALLEL_HASH_FILES:
+            valid = all(verify(item) for item in files)
+        else:
+            with ThreadPoolExecutor(_HASH_THREADS) as pool:
+                valid = all(pool.map(verify, files))
+        if not valid:
+            raise ValueError("manifest file validation failed")
+
     def _validate_current(
-        self, session: Path, requested_revision: int | None = None
+        self,
+        session: Path,
+        requested_revision: int | None = None,
+        *,
+        trust_verified: bool = False,
     ) -> tuple[CurrentPointer, SessionManifest, Path]:
+        """The exam's pointer, manifest and generation folder after checking every file.
+
+        ``trust_verified`` is for listing exams only; see ``_verify_files``.
+        """
         identity = IdentityRecord.from_dict(_read_json_object(session / "IDENTITY.json"))
         pointer = self._pointer(session)
         if identity.session_id != pointer.session_id or (
@@ -1208,15 +1273,10 @@ class SessionStore:
         # The manifest is the complete allowlist; control files are intentionally excluded.
         if any(_is_control_file(entry.path) for entry in manifest.files):
             raise ValueError("manifest must not allowlist generation control files")
-        for entry in manifest.files:
-            file = _artifact_path(session, generation, entry.path)
-            if (
-                not file.is_file()
-                or file.is_symlink()
-                or file.stat().st_size != entry.size
-                or _sha(file) != entry.sha256
-            ):
-                raise ValueError("manifest file validation failed")
+        self._verify_files(
+            [(_artifact_path(session, generation, entry.path), entry) for entry in manifest.files],
+            trust_verified=trust_verified,
+        )
         expected_files = {
             entry.path
             for entry in manifest.files
@@ -1380,7 +1440,7 @@ class SessionStore:
         return self._open_committed_snapshot(request, trash=True)
 
     def _open_committed_snapshot(
-        self, request: SnapshotRequest, *, trash: bool
+        self, request: SnapshotRequest, *, trash: bool, trust_verified: bool = False
     ) -> Result[CommittedSnapshotLease]:
         """Open a session's CURRENT generation; ``trash`` reads a trashed session instead."""
         self._mkdirs()
@@ -1408,7 +1468,9 @@ class SessionStore:
             if isinstance(gate, Err):
                 return gate
             try:
-                pinned, manifest, generation = self._validate_current(session, request.revision)
+                pinned, manifest, generation = self._validate_current(
+                    session, request.revision, trust_verified=trust_verified
+                )
                 if pinned != pointer:
                     gate.value.close()
                     continue
@@ -1479,6 +1541,7 @@ class SessionStore:
                     opened = self._open_committed_snapshot(
                         SnapshotRequest(session_id, None, SnapshotPurpose.COMBINED),
                         trash=trash,
+                        trust_verified=True,
                     )
                     if isinstance(opened, Err):
                         warnings.append(_skipped_warning(session, opened))
@@ -1615,7 +1678,7 @@ class SessionStore:
         try:
             self._restore_gates(session, session_id)
             self._record_folder_name(session, session_id, trash=trash)
-            _, manifest, generation = self._validate_current(session)
+            _, manifest, generation = self._validate_current(session, trust_verified=True)
             heavy = [
                 entry.path
                 for entry in manifest.files

@@ -17,7 +17,7 @@ from types import ModuleType
 import pytest
 
 from tests.helpers.pdf_writer import write_pdf
-from tests.helpers.synthetic_omr import encode_png, render_sheet
+from tests.helpers.synthetic_omr import render_sheet
 
 HARNESS = Path(__file__).parents[2] / "tools" / "v4_baseline.py"
 BASELINE_DIR = os.environ.get("OMR_V4_BASELINE_DIR")
@@ -61,7 +61,7 @@ def test_the_harness_runs_on_a_fake_one_page_baseline(
     answers = {question: (question % 5) + 1 if question % 9 else None for question in range(1, 101)}
     page = render_sheet(answers, "20250001", seed=2)
     pdf = tmp_path / "fake.pdf"
-    write_pdf(pdf, [encode_png(page)])
+    write_pdf(pdf, [page])
     truth = {
         "parts": {
             "1": [{"student_id": "20250001", "answers": {str(q): a for q, a in answers.items()}}]

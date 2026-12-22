@@ -29,6 +29,7 @@ from omr_grader.ingestion.images import (
     MAX_SOURCE_BYTES,
     preflight_tiff,
 )
+from omr_grader.ingestion.pdf import PdfInput, render_pdf_page
 from omr_grader.recognition.form_alignment import align_page
 from omr_grader.recognition.grid_reader import _has_frozen_profile_invariants, read_grid
 from omr_grader.recognition.normalization import PAGE_JPEG_QUALITY, page_coverage, warp_page
@@ -63,6 +64,24 @@ class PipelineInput:
         dimensions = _header_dimensions(self.encoded_raster)
         if dimensions is None or _dimension_error(*dimensions) is not None:
             raise ValueError("encoded_raster header is invalid or exceeds decode quotas")
+
+
+@dataclass(frozen=True, slots=True)
+class PdfPageInput:
+    """Pickle-safe reference to one PDF page, which the worker itself renders."""
+
+    page_ref: PageRef
+    pdf_input: PdfInput
+    profile: Profile
+    thresholds: RecognitionThresholds
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.page_ref, PageRef)
+            or not isinstance(self.pdf_input, PdfInput)
+            or not isinstance(self.profile, Profile)
+        ):
+            raise TypeError("PDF page input must contain value-only page data")
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,7 +138,27 @@ def recognize_page(task: PipelineInput) -> PipelineResult:
     decoded = _decode(task.encoded_raster)
     if isinstance(decoded, ErrorInfo):
         return _failure(task.page_ref, decoded)
-    image = decoded
+    return _recognize_raster(task, decoded)
+
+
+def recognize_pdf_page(task: PdfPageInput) -> PipelineResult | Err:
+    """Render one PDF page and recognize it.
+
+    ``Err`` means the source itself failed (changed, unreadable, over quota), which stops the
+    whole scan; a page the form does not match is a ``PipelineFailure`` like any other.
+    """
+    rendered = render_pdf_page(task.pdf_input)
+    if isinstance(rendered, Err):
+        return rendered
+    reason = _dimension_error(rendered.value.width, rendered.value.height)
+    if reason is not None:
+        return Err((_error("SCAN_SOURCE_INVALID", "source", reason),))
+    if not _has_valid_frozen_profile(task.profile):
+        return _failure(task.page_ref, _error("INVALID_FROZEN_PROFILE", "profile.regions"))
+    return _recognize_raster(task, rendered.value.pixels)
+
+
+def _recognize_raster(task: PipelineInput | PdfPageInput, image: _RASTER) -> PipelineResult:
     alignment = align_page(_gray(image), task.profile)
     if alignment is None:
         return _failure(

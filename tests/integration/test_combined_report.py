@@ -27,7 +27,7 @@ from omr_grader.infrastructure.scan_runtime import ScanRuntime, bind_scan_runtim
 from omr_grader.infrastructure.session_store import SessionCommitCoordinator, SessionStore
 from omr_grader.workbooks.answer_key import ANSWER_KEY_HEADERS
 from tests.helpers.pdf_writer import write_pdf
-from tests.helpers.synthetic_omr import encode_png, render_sheet
+from tests.helpers.synthetic_omr import render_sheet
 
 
 def _answer(question: int) -> int:
@@ -63,7 +63,7 @@ class _Workshop:
         write_pdf(
             pdf,
             [
-                encode_png(render_sheet(_right_up_to(right), student_id, seed=seed))
+                render_sheet(_right_up_to(right), student_id, seed=seed)
                 for seed, (student_id, right) in enumerate(sheets, 1)
             ],
         )

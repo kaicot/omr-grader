@@ -100,10 +100,14 @@ class ScanUseCase:
             batch = operation.worker.run(
                 tasks.value, multiprocessing=command.multiprocessing, progress=progress
             )
+            if batch.source_error is not None:
+                return batch.source_error
             run = ScanRun(command, batch)
             if run.result.cancelled:
                 return _error("OPERATION_CANCELLED", "operation_id")
-            ordered = tuple(item.result for item in run.result.results)
+            ordered = tuple(
+                item.result for item in run.result.results if not isinstance(item.result, Err)
+            )
             if len(ordered) != len(tasks.value):
                 return _error("WORKER_RESULT_INCOMPLETE", "source")
             if operation.cancelled.is_set():

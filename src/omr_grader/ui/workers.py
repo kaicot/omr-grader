@@ -11,37 +11,56 @@ from time import monotonic
 from typing import Protocol
 
 from omr_grader.application.dto import ScanProgress
-from omr_grader.domain.errors import ErrorInfo
+from omr_grader.domain.errors import Err, ErrorInfo
+from omr_grader.infrastructure.system_resources import available_memory_bytes, cpu_threads
 from omr_grader.recognition.pipeline import (
+    PdfPageInput,
     PipelineFailure,
     PipelineInput,
     PipelineResult,
     recognize_page,
+    recognize_pdf_page,
 )
+
+_GIB = 1024**3
+
+
+def pages_at_once(threads: int, available_memory: int | None) -> int:
+    """How many pages to read at the same time on this PC.
+
+    A worker takes about 200 to 300 MB.  Four is the long-standing default; six pays off from
+    ten threads up when memory allows it, and a PC short of memory gets two.
+    """
+    if available_memory is not None and available_memory < 3 * _GIB // 2:
+        return 2
+    roomy = available_memory is not None and available_memory >= 3 * _GIB
+    return 6 if threads >= 10 and roomy else 4
 
 
 @dataclass(frozen=True, slots=True)
 class WorkerTask:
     ordinal: int
-    pipeline_input: PipelineInput
+    pipeline_input: PipelineInput | PdfPageInput
 
     def __post_init__(self) -> None:
         if type(self.ordinal) is not int or self.ordinal < 0:
             raise ValueError("ordinal must be nonnegative")
-        if not isinstance(self.pipeline_input, PipelineInput):
-            raise TypeError("worker tasks accept only PipelineInput values")
+        if not isinstance(self.pipeline_input, PipelineInput | PdfPageInput):
+            raise TypeError("worker tasks accept only page input values")
 
 
 @dataclass(frozen=True, slots=True)
 class WorkerResult:
     ordinal: int
-    result: PipelineResult
+    # ``Err``: the scan source itself failed, so no page of this scan can be kept.
+    result: PipelineResult | Err
 
 
 @dataclass(frozen=True, slots=True)
 class WorkerBatchResult:
     results: tuple[WorkerResult, ...]
     cancelled: bool
+    source_error: Err | None = None
 
 
 class ExecutorLike(Protocol):
@@ -58,15 +77,21 @@ ProgressCallback = Callable[[ScanProgress], None]
 
 def run_pipeline_task(task: WorkerTask) -> WorkerResult:
     """Top-level pickle-safe process-pool task. It owns no session or UI resource."""
-    return WorkerResult(task.ordinal, recognize_page(task.pipeline_input))
+    page = task.pipeline_input
+    return WorkerResult(
+        task.ordinal,
+        recognize_pdf_page(page) if isinstance(page, PdfPageInput) else recognize_page(page),
+    )
 
 
 class ScanWorker:
     """Main-process coordinator for sequential or process-pool recognition."""
 
     def __init__(
-        self, executor_factory: ExecutorFactory | None = None, *, max_in_flight: int = 4
+        self, executor_factory: ExecutorFactory | None = None, *, max_in_flight: int | None = None
     ) -> None:
+        if max_in_flight is None:
+            max_in_flight = pages_at_once(cpu_threads(), available_memory_bytes())
         if type(max_in_flight) is not int or max_in_flight < 1:
             raise ValueError("max_in_flight must be a positive integer")
         self._executor_factory = executor_factory or ProcessPoolExecutor
@@ -104,6 +129,8 @@ class ScanWorker:
             result = run_pipeline_task(task)
             if self._cancelled.is_set():
                 return WorkerBatchResult(tuple(results), True)
+            if isinstance(result.result, Err):
+                return WorkerBatchResult(tuple(results), False, result.result)
             results.append(result)
             self._progress(progress, len(results), len(tasks), results, started)
         return WorkerBatchResult(tuple(results), False)
@@ -138,13 +165,20 @@ class ScanWorker:
                         result = future.result()
                     except BrokenProcessPool:
                         result = run_pipeline_task(task)
-                    except BaseException as error:  # noqa: BLE001  worker boundary must report every failure to the UI
-                        result = _task_failure(task, "WORKER_TASK_FAILED", type(error).__name__)
+                    except BaseException:  # noqa: BLE001  worker boundary must report every failure to the UI
+                        result = _run_again(task)
                     if self._cancelled.is_set():
                         cancelled = True
                         for pending_future in pending:
                             pending_future.cancel()
                         return WorkerBatchResult(tuple(results), True)
+                    if isinstance(result.result, Err):
+                        # Memory or a sharing conflict may pass; try once more, alone.
+                        result = run_pipeline_task(task)
+                    if isinstance(result.result, Err):
+                        for pending_future in pending:
+                            pending_future.cancel()
+                        return WorkerBatchResult(tuple(results), False, result.result)
                     results.append(result)
                     self._progress(progress, len(results), len(tasks), results, started)
                 while (
@@ -164,7 +198,10 @@ class ScanWorker:
                 if self._cancelled.is_set():
                     cancelled = True
                     break
-                results.append(run_pipeline_task(task))
+                result = run_pipeline_task(task)
+                if isinstance(result.result, Err):
+                    return WorkerBatchResult(tuple(results), False, result.result)
+                results.append(result)
                 self._progress(progress, len(results), len(tasks), results, started)
             return WorkerBatchResult(
                 tuple(sorted(results, key=lambda item: item.ordinal)), cancelled
@@ -190,6 +227,14 @@ class ScanWorker:
         remaining = total - completed
         eta_ms = int(elapsed_ms * remaining / completed) if completed else None
         callback(ScanProgress(completed - failures, total, failures, elapsed_ms, eta_ms))
+
+
+def _run_again(task: WorkerTask) -> WorkerResult:
+    """Read a page whose worker failed once more, alone: a memory shortage usually passes."""
+    try:
+        return run_pipeline_task(task)
+    except BaseException as error:  # noqa: BLE001  the page is reported as failed instead
+        return _task_failure(task, "WORKER_TASK_FAILED", type(error).__name__)
 
 
 def _task_failure(task: WorkerTask, code: str, cause: str) -> WorkerResult:

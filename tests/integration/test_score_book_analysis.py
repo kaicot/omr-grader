@@ -89,7 +89,7 @@ def test_item_analysis_counts_choices_rates_and_discrimination(tmp_path):
     # Q17 was right for nobody who has a total, and the reviewer alone got it.
     assert _values(rows[17]) == [17, 1, 1, 13, 7.7, 1, 12, 0, 0, 0, 0, 0, 0, 0.0]
     # Q5 wants 1 and 2 together: shown as text, and the right answers are no 중복.
-    assert _values(rows[5])[:5] == [5, "1,2", 1, 13, 100.0]
+    assert _values(rows[5])[:5] == [5, "12", 1, 13, 100.0]
     assert rows[5][11].value == 0
     # Q4's key is a single number.
     assert rows[4][1].value == 3 and rows[4][1].data_type == "n"
@@ -223,7 +223,7 @@ def test_single_answers_are_numbers_and_several_stay_text(tmp_path):
         1,
         "전원",
         3,
-        "1,2",
+        "12",
         1,
         None,
     ]

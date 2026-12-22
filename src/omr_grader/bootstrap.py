@@ -439,6 +439,7 @@ def run(
     from omr_grader.infrastructure.config_store import config_revision
     from omr_grader.infrastructure.dashboard_repository import (
         DashboardRepository,
+        read_dashboard_entry,
         trash_lister,
     )
     from omr_grader.infrastructure.detail_repository import DetailRepository
@@ -599,21 +600,11 @@ def run(
             if isinstance(opened, Err):
                 return opened
             handle, rows = opened.value
-            listed = dashboard_service.list_exams()
+            listed = detail_repository.dashboard_entry(handle.handle_id)
             if isinstance(listed, Err):
                 detail_repository.close_detail(handle.handle_id)
                 return listed
-            entry = next(
-                (
-                    item
-                    for item in listed.value.entries
-                    if item.session_id == session_id and item.revision == revision
-                ),
-                None,
-            )
-            if entry is None:
-                detail_repository.close_detail(handle.handle_id)
-                return unavailable("DASHBOARD_SESSION_NOT_FOUND")
+            entry = listed.value
             answer_key: AnswerKeySnapshot | None = None
             if entry.state in {SessionState.GRADED, SessionState.FINALIZED}:
                 correction_snapshot = detail_repository.read_correction_snapshot(session_id, revision)
@@ -804,24 +795,14 @@ def run(
             ) -> Result[ConnectedSessionDisplay]:
                 if not result.committed:
                     return unavailable("SESSION_NOT_COMMITTED")
-                listed = dashboard_service.list_exams()
-                if isinstance(listed, Err):
-                    return listed
-                entry = next(
-                    (
-                        item
-                        for item in listed.value.entries
-                        if item.session_id == result.session_id and item.revision == result.revision
-                    ),
-                    None,
-                )
-                if entry is None:
-                    return unavailable("DASHBOARD_SESSION_NOT_FOUND")
+                entry = read_dashboard_entry(coordinator, result.session_id, result.revision)
+                if isinstance(entry, Err):
+                    return entry
                 return Ok(
                     ConnectedSessionDisplay(
                         result.session_id,
                         result.revision,
-                        entry.exam_name,
+                        entry.value.exam_name,
                         "세션 내 응답 결과",
                         result.revision > 1,
                     )

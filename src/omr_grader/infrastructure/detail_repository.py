@@ -41,6 +41,8 @@ from omr_grader.domain.models import (
     SessionRecord,
 )
 from omr_grader.domain.score_average import with_rounded_average
+from omr_grader.infrastructure.dashboard_index import DashboardIndexEntry
+from omr_grader.infrastructure.dashboard_repository import project_dashboard_entry
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,6 +148,15 @@ def _decode_correction_events(value: object) -> tuple[CorrectionEvent, ...]:
     return tuple(CorrectionEvent.from_dict(_mapping(event)) for event in _list(document["events"]))
 
 
+def _checked_geometry(page: dict[str, object]) -> dict[str, object]:
+    """One sheet's geometry after parsing every typed value in it."""
+    for item in _list(page["evidence"]):
+        CellEvidence.from_dict(_mapping(item))
+    for item in _list(page["answers"]):
+        AnswerRecognition.from_dict(_mapping(item))
+    return page
+
+
 def _read_review_geometry(lease: CommittedSnapshotLease) -> dict[str, dict[str, object]]:
     declared = _manifest_declares(lease, "review_geometry.json")
     source = lease.open_allowlisted("review_geometry.json")
@@ -175,10 +186,8 @@ def _read_review_geometry(lease: CommittedSnapshotLease) -> dict[str, dict[str, 
             or work_item_id in result
         ):
             raise ValueError("review geometry page is invalid")
-        # Parse every typed value before exposing the raw, manifest-authenticated
-        # geometry to the detail payload; no AutomaticPage is reconstructed.
-        tuple(CellEvidence.from_dict(_mapping(item)) for item in evidence)
-        tuple(AnswerRecognition.from_dict(_mapping(item)) for item in answers)
+        # The typed values are checked when a sheet is shown (``_checked_geometry``): checking
+        # all of them here made opening an exam slower with every sheet it holds.
         result[work_item_id] = page
     return result
 
@@ -514,6 +523,13 @@ class DetailRepository:
         self._opened[handle_id] = _OpenedDetail(lease, rows, review_geometry)
         return Ok((DetailHandle(handle_id, lease.snapshot_ref), tuple(public)))
 
+    def dashboard_entry(self, handle_id: str) -> Result[DashboardIndexEntry]:
+        """The opened exam's row of the exam list, read from the pinned generation."""
+        opened = self._opened.get(handle_id)
+        if opened is None:
+            return _error("DETAIL_HANDLE_INVALID", "상세 화면 핸들이 유효하지 않습니다.")
+        return project_dashboard_entry(opened.lease)
+
     def load_work_item(
         self, handle_id: str, work_item_id: str, *, include_image: bool = True
     ) -> Result[WorkItemDetail]:
@@ -540,7 +556,7 @@ class DetailRepository:
             if "review_geometry" not in payload:
                 geometry = opened.review_geometry.get(work_item_id)
                 if geometry is not None:
-                    payload = {**payload, "review_geometry": geometry}
+                    payload = {**payload, "review_geometry": _checked_geometry(geometry)}
         except (OSError, ValueError, TypeError, json.JSONDecodeError):
             return _error("DETAIL_MATERIALIZATION_INVALID", "선택한 상세 자료가 올바르지 않습니다.")
         image: bytes | None = None

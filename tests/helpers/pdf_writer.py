@@ -57,7 +57,8 @@ def pdf_bytes(
         content = b""
         if image is not None:
             rgb = _rgb(image)
-            data = zlib.compress(rgb.tobytes())
+            # Level 1 is lossless too and six times faster; scanned noise barely compresses.
+            data = zlib.compress(rgb.tobytes(), 1)
             xobject = add(
                 b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceRGB"
                 b" /BitsPerComponent 8 /Filter /FlateDecode /Length %d >>\nstream\n"

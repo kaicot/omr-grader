@@ -46,7 +46,7 @@ from omr_grader.infrastructure.session_store import SessionCommitCoordinator, Se
 from omr_grader.workbooks.answer_key import ANSWER_KEY_HEADERS
 from omr_grader.workbooks.schemas import RESPONSE_SHEET_NAME
 from tests.helpers.pdf_writer import write_pdf
-from tests.helpers.synthetic_omr import encode_png, render_sheet
+from tests.helpers.synthetic_omr import render_sheet
 
 MEANT = "20260009"
 MISREAD = "20260001"
@@ -68,7 +68,7 @@ class _School:
         write_pdf(
             pdf,
             [
-                encode_png(render_sheet(_ANSWERS, student_id, seed=index + 1))
+                render_sheet(_ANSWERS, student_id, seed=index + 1)
                 for index, student_id in enumerate(student_ids)
             ],
         )

@@ -123,7 +123,8 @@ def _canonical_points(value: object, field: str) -> Result[str]:
 # Ways teachers write "every student gets this question".
 _EVERYONE_CORRECT = frozenset({"0", "전체", "전원", "전원정답", "전체정답"})
 # "1또는3": any of the listed choices is right.  "13" stays "mark both".  A comma or slash is
-# refused: the score book shows "mark both" keys as "1,3", and Excel turns 1/3 into a date.
+# refused: score books up to 4.9.0 show "mark both" keys as "1,3", and Excel turns 1/3 into a
+# date.
 EITHER = "또는"
 
 

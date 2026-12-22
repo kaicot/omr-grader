@@ -21,7 +21,6 @@ from omr_grader.recognition.form_profile import FRAME_BUBBLE_RADIUS
 from tests.helpers.omr_engine import reference_sheet
 from tests.helpers.pdf_writer import write_pdf
 from tests.helpers.synthetic_omr import (
-    encode_png,
     render_sheet_with_geometry,
     sample_answers,
     to_gray,
@@ -70,7 +69,7 @@ def scans(tmp_path_factory: pytest.TempPathFactory) -> Scans:
     )
     sideways, _ = render_sheet_with_geometry(sample_answers(), "20250003", rotation=90, seed=4)
     pdf = folder / "scan.pdf"
-    write_pdf(pdf, [encode_png(sheet.image)])
+    write_pdf(pdf, [sheet.image])
     return Scans(
         folder,
         write_png(folder / "first.png", sheet.gray),

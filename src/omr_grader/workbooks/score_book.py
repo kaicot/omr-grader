@@ -494,15 +494,17 @@ def _write_answer_key(workbook: Workbook, key: AnswerKeySnapshot, questions: int
 
 
 def _key_answer_cell(entry: AnswerKeyEntry) -> int | str | None:
-    """The key's answer as this book shows it: a number, "1,3" (mark both), "1 또는 3" (any of
-    them), or 전원 for everyone-correct."""
+    """The key's answer the way a key workbook writes it, so the 정답표 sheet can be used as one:
+    a number, "13" (mark both), "1 또는 3" (any of them), or 전원 for everyone-correct."""
     if entry.status is KeyQuestionStatus.UNASKED:
         return ""
     if entry.status is KeyQuestionStatus.ALL:
         return _EVERYONE
     if entry.status is KeyQuestionStatus.ANY:
         return " 또는 ".join(str(choice) for choice in entry.answer.choices)
-    return _answer_cell(entry.answer.choices)
+    if len(entry.answer.choices) == 1:
+        return entry.answer.choices[0]
+    return "".join(str(choice) for choice in entry.answer.choices)
 
 
 def _write_item_analysis(
@@ -714,7 +716,7 @@ def _write_legend(workbook: Workbook) -> None:
         [
             "1 또는 3",
             "정답표의 '1또는3' = 적힌 번호만 골랐으면 정답(하나든 여럿이든), 다른 번호가 섞이면 오답."
-            " '1,3'은 1번과 3번을 모두 골라야 정답",
+            " '13'은 1번과 3번을 모두 골라야 정답",
         ]
     )
     sheet.append(

@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Any, cast
 from zipfile import BadZipFile
 
-import cv2
 from openpyxl.utils.exceptions import InvalidFileException
 
 from omr_grader.application.dto import (
@@ -70,9 +69,10 @@ from omr_grader.infrastructure.result_layout import (
 )
 from omr_grader.infrastructure.session_store import SessionStore
 from omr_grader.ingestion.images import ScanInput, enumerate_image_folder, enumerate_image_paths
-from omr_grader.ingestion.pdf import PdfInput, enumerate_pdf, render_pdf_page
+from omr_grader.ingestion.pdf import PdfInput, enumerate_pdf
 from omr_grader.ingestion.roster import NORMALIZATION_VERSION, import_roster
 from omr_grader.recognition.pipeline import (
+    PdfPageInput,
     PipelineFailure,
     PipelineInput,
     PipelineResult,
@@ -214,7 +214,11 @@ class ScanRuntime:
     def build_tasks(
         self, command: ScanCommand, progress: Callable[[int, int], None] | None = None
     ) -> Result[tuple[WorkerTask, ...]]:
-        """Render or read every page into a worker task; ``progress`` follows each page."""
+        """One worker task per page; ``progress`` follows each page.
+
+        Image files are read here.  PDF pages are only referenced: the worker renders them, so
+        rendering runs in parallel and no page image waits in memory.
+        """
         profile = self._profiles.load(command.profile_path)
         if isinstance(profile, Err):
             return profile
@@ -293,14 +297,9 @@ class ScanRuntime:
             )
             if isinstance(reference, Err):
                 return reference
+            page_input: PipelineInput | PdfPageInput
             if isinstance(item, PdfInput):
-                rendered = render_pdf_page(item)
-                if isinstance(rendered, Err):
-                    return rendered
-                encoded_ok, encoded = cv2.imencode(".png", rendered.value.pixels)
-                if not encoded_ok:
-                    return _error("PDF_PAGE_RENDER_FAILED", "source")
-                payload = bytes(encoded)
+                page_input = PdfPageInput(reference.value, item, profile.value, thresholds.value)
             else:
                 try:
                     payload = path.read_bytes()
@@ -308,15 +307,13 @@ class ScanRuntime:
                     return _error("SCAN_SOURCE_UNREADABLE", "source")
                 if hashlib.sha256(payload).hexdigest() != item.source_sha256:
                     return _error("SCAN_SOURCE_CHANGED", "source")
-            try:
-                tasks.append(
-                    WorkerTask(
-                        task_ordinal,
-                        PipelineInput(reference.value, payload, profile.value, thresholds.value),
+                try:
+                    page_input = PipelineInput(
+                        reference.value, payload, profile.value, thresholds.value
                     )
-                )
-            except (TypeError, ValueError):
-                return _error("SCAN_SOURCE_INVALID", "source")
+                except (TypeError, ValueError):
+                    return _error("SCAN_SOURCE_INVALID", "source")
+            tasks.append(WorkerTask(task_ordinal, page_input))
             if progress is not None:
                 progress(len(tasks), len(inputs))
         self._prepared[command.operation_id] = (

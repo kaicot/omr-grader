@@ -6,8 +6,10 @@ import json
 import math
 import uuid
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -77,7 +79,23 @@ MAX_REVIEW_LONG_EDGE = 1600
 MAX_REVIEW_BYTES = 500_000
 REVIEW_JPEG_QUALITY = 75
 MIN_REVIEW_LONG_EDGE = 320
+_IMAGE_THREADS = 4
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+def _scored_image(
+    source: Path,
+    evidence: tuple[CellEvidence, ...],
+    answers: tuple[AnswerRecognition, ...],
+    effective_answers: tuple[AnswerValue, ...],
+    answer_key: AnswerKeySnapshot,
+) -> bytes:
+    raster = cv2.imdecode(np.frombuffer(source.read_bytes(), dtype=np.uint8), cv2.IMREAD_COLOR)
+    if raster is None:
+        raise ValueError("committed detail image cannot be decoded")
+    return _encode_review_image(
+        np.asarray(raster, dtype=np.uint8), evidence, answers, effective_answers, answer_key
+    )
 
 
 def _encode_review_image(
@@ -202,14 +220,35 @@ class _ReviewGeometryPage:
         work_item_id = payload["work_item_id"]
         if not isinstance(work_item_id, str) or not work_item_id:
             raise ValueError("review geometry work item is invalid")
-        return cls(
-            work_item_id,
-            tuple(CellEvidence.from_dict(_mapping(item)) for item in _list(payload["evidence"])),
-            tuple(
-                AnswerRecognition.from_dict(_mapping(item))
-                for item in _list(payload["answers"])
-            ),
+        evidence = tuple(
+            (item, CellEvidence.from_dict(item))
+            for item in map(_mapping, _list(payload["evidence"]))
         )
+        # Every answer lists its cells, which are the evidence cells again: parse each once.
+        parsed = {(item.get("question"), item.get("choice")): (item, cell) for item, cell in evidence}
+
+        def cell_of(value: object) -> CellEvidence:
+            item = _mapping(value)
+            known = parsed.get((item.get("question"), item.get("choice")))
+            if known is not None and known[0] == item:
+                return known[1]
+            return CellEvidence.from_dict(item)
+
+        answers: list[AnswerRecognition] = []
+        for item in map(_mapping, _list(payload["answers"])):
+            if set(item) != {"question", "value", "cells"}:
+                raise ValueError("review geometry answer fields are invalid")
+            question = item["question"]
+            if type(question) is not int:
+                raise ValueError("review geometry question is invalid")
+            answers.append(
+                AnswerRecognition(
+                    question,
+                    AnswerValue.from_dict(_mapping(item["value"])),
+                    tuple(cell_of(cell) for cell in _list(item["cells"])),
+                )
+            )
+        return cls(work_item_id, tuple(cell for _, cell in evidence), tuple(answers))
 
 
 @dataclass(frozen=True, slots=True)
@@ -329,7 +368,12 @@ class GenerationMaterializer:
                 OperationKind.REGRADE,
                 OperationKind.FINALIZE,
             )
-            if compact and review_pages:
+            # A regraded exam keeps its geometry file as it is: the pages were read from it.
+            geometry_kept = (
+                review_pages is parent_review_geometry
+                and request.token.path("review_geometry.json").is_file()
+            )
+            if compact and review_pages and not geometry_kept:
                 request.token.write_json(
                     "review_geometry.json",
                     {
@@ -435,8 +479,15 @@ class GenerationMaterializer:
         _validate_xlsx(key_output)
         # This is deliberately the parent digest: embedding the target manifest
         # digest in an artifact would make the manifest's own hash cyclic.
-        if request.mutation.operation_kind is OperationKind.FINALIZE:
-            output = write_final_book(
+        # A finalized exam shows both books.  Its score book is written again as well, so one
+        # graded by an older version cannot keep numbers its images no longer have.
+        writers = (
+            (write_score_book, write_final_book)
+            if request.mutation.operation_kind is OperationKind.FINALIZE
+            else (write_score_book,)
+        )
+        for write_book in writers:
+            output = write_book(
                 request.token.path("artifacts"),
                 exam_name=request.record.exam_name,
                 committed_at=request.record.created_at,
@@ -452,26 +503,9 @@ class GenerationMaterializer:
                 roster=attendance_roster(roster),
                 failed_pages=len(_array(combined, "failures")),
             )
-        else:
-            output = write_score_book(
-                request.token.path("artifacts"),
-                exam_name=request.record.exam_name,
-                committed_at=request.record.created_at,
-                session_id=request.record.session_id,
-                revision=request.record.revision,
-                manifest_sha256=request.parent_manifest_sha256,
-                responses=responses,
-                key=answer_key,
-                scores=scores,
-                names_by_student_id=names,
-                evidence_by_work_item=evidence,
-                id_notes=id_notes,
-                roster=attendance_roster(roster),
-                failed_pages=len(_array(combined, "failures")),
-            )
-        _validate_xlsx(output)
-        request.token.write_bytes(output.name, output.read_bytes())
-        retry_unlink(output)
+            _validate_xlsx(output)
+            request.token.write_bytes(output.name, output.read_bytes())
+            retry_unlink(output)
         output.parent.rmdir()
 
     def _write_details(
@@ -512,6 +546,10 @@ class GenerationMaterializer:
             if combined.get("scores") is not None
             else None
         )
+        # The detail page reads a sheet's geometry from review_geometry.json when there is one,
+        # so its own file does not repeat it.
+        geometry_file = request.token.path("review_geometry.json").is_file()
+        scored_images: list[tuple[str, Callable[[], bytes]]] = []
         for response in responses:
             page = pages.get(response.work_item_id)
             image_path: str | None = None
@@ -539,31 +577,25 @@ class GenerationMaterializer:
                         None,
                     )
                 if answer_key is not None and image_path is not None:
-                    raster = cv2.imdecode(
-                        np.frombuffer(
-                            request.token.path(image_path).read_bytes(),
-                            dtype=np.uint8,
-                        ),
-                        cv2.IMREAD_COLOR,
-                    )
-                    if raster is None:
-                        raise ValueError("committed detail image cannot be decoded")
-                    review_raster: NDArray[np.uint8] = np.asarray(raster, dtype=np.uint8)
+                    source = request.token.path(image_path)
                     image_path = f"{SCORE_IMAGE_DIR}/{image_names[response.work_item_id]}"
-                    request.token.write_bytes(
-                        image_path,
-                        _encode_review_image(
-                            review_raster,
-                            page.evidence,
-                            page.answers,
-                            response.answers,
-                            answer_key,
-                        ),
+                    scored_images.append(
+                        (
+                            image_path,
+                            partial(
+                                _scored_image,
+                                source,
+                                page.evidence,
+                                page.answers,
+                                response.answers,
+                                answer_key,
+                            ),
+                        )
                     )
             score, rank = scores.get(response.work_item_id, (None, None))
             detail_path = f"details/{response.work_item_id}.json"
             payload: dict[str, object] = {"response": response.to_dict()}
-            if page is not None:
+            if page is not None and not geometry_file:
                 payload["review_geometry"] = (
                     page.to_dict()
                     if isinstance(page, _ReviewGeometryPage)
@@ -597,6 +629,11 @@ class GenerationMaterializer:
             if id_notes and response.work_item_id in id_notes:
                 entry["fixed_from"] = id_notes[response.work_item_id]
             index.append(entry)
+        # OpenCV releases the GIL while it decodes, draws and encodes.
+        with ThreadPoolExecutor(_IMAGE_THREADS) as pool:
+            encoded = pool.map(lambda item: item[1](), scored_images)
+            for (path, _), data in zip(scored_images, encoded, strict=True):
+                request.token.write_bytes(path, data)
         request.token.write_json(
             "detail_index.json",
             {"schema_version": 1, "snapshot": snapshot, "work_items": index},

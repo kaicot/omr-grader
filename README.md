@@ -1,4 +1,4 @@
-# OMR Grader 4.9.0
+# OMR Grader 4.9.1
 
 Windows에서 스캔한 OMR 답안지를 인식하고 검토·채점·보관하는 포터블 데스크톱
 애플리케이션입니다.
@@ -140,7 +140,8 @@ uv venv --python 3.12 --seed .venv
 테스트와 정적 검사는 다음과 같이 실행합니다.
 
 ```powershell
-.venv\Scripts\python.exe -m pytest
+.venv\Scripts\python.exe tools\run_tests.py            # 전체 테스트를 여러 프로세스로 나눠 실행
+.venv\Scripts\python.exe -m pytest                      # 한 프로세스로 실행
 .venv\Scripts\python.exe -m ruff check src tools
 .venv\Scripts\python.exe -m mypy src
 ```

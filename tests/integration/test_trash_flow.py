@@ -27,7 +27,7 @@ from omr_grader.infrastructure.scan_runtime import ScanRuntime, bind_scan_runtim
 from omr_grader.infrastructure.session_store import SessionCommitCoordinator, SessionStore
 from omr_grader.workbooks.answer_key import ANSWER_KEY_HEADERS
 from tests.helpers.pdf_writer import write_pdf
-from tests.helpers.synthetic_omr import encode_png, render_sheet
+from tests.helpers.synthetic_omr import render_sheet
 
 
 def _graded_exam(tmp_path: Path) -> tuple[SessionStore, SessionCommitCoordinator, str, int]:
@@ -35,7 +35,7 @@ def _graded_exam(tmp_path: Path) -> tuple[SessionStore, SessionCommitCoordinator
     inputs.mkdir()
     pdf = inputs / "scans.pdf"
     answers = {question: (question * 7) % 5 + 1 for question in range(1, 101)}
-    write_pdf(pdf, [encode_png(render_sheet(answers, "20260001", seed=1))])
+    write_pdf(pdf, [render_sheet(answers, "20260001", seed=1)])
     key = inputs / "key.xlsx"
     book = openpyxl.Workbook()
     sheet = book.active
