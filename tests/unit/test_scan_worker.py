@@ -100,13 +100,36 @@ def test_a_pdf_replaced_while_scanning_stops_the_scan(pdf, multiprocessing):
     assert batch.results == () and not batch.cancelled
 
 
-def test_a_page_whose_worker_ran_out_of_memory_is_read_again(pdf):
-    batch = ScanWorker(lambda: _Inline(failures=1), max_in_flight=2).run(
-        _tasks(pdf), multiprocessing=True
-    )
+def test_a_page_whose_worker_ran_out_of_memory_is_read_again_when_the_workers_are_gone(
+    pdf, monkeypatch
+):
+    pool = _Inline(failures=1)
+    gone = []
+    monkeypatch.setattr(pool, "shutdown", lambda **_: gone.append(True))
+    real = workers._run_again
+    monkeypatch.setattr(workers, "_run_again", lambda task: real(task) if gone else pytest.fail())
+
+    batch = ScanWorker(lambda: pool, max_in_flight=2).run(_tasks(pdf), multiprocessing=True)
 
     assert [item.ordinal for item in batch.results] == [0, 1]
     assert all(isinstance(item.result, PipelineSuccess) for item in batch.results)
+
+
+def test_a_failure_the_moment_may_have_caused_is_read_again_but_not_a_foreign_page(
+    pdf, monkeypatch
+):
+    real = workers.run_pipeline_task
+    for code, runs in (("INVALID_PROFILE_GEOMETRY", 2), ("FORM_NOT_FOUND", 1)):
+        seen = []
+
+        def once(task, code=code, seen=seen):
+            seen.append(task.ordinal)
+            return workers._task_failure(task, code, "error") if len(seen) == 1 else real(task)
+
+        monkeypatch.setattr(workers, "run_pipeline_task", once)
+        batch = ScanWorker(_Inline, max_in_flight=1).run(_tasks(pdf)[:1], multiprocessing=True)
+        assert len(seen) == runs
+        assert isinstance(batch.results[0].result, PipelineSuccess) is (runs == 2)
 
 
 def test_a_page_that_fails_again_is_reported_and_the_rest_are_kept(pdf, monkeypatch):

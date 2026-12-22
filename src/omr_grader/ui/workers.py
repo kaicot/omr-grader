@@ -141,76 +141,60 @@ class ScanWorker:
         executor = self._executor_factory()
         pending: dict[Future[WorkerResult], WorkerTask] = {}
         results: list[WorkerResult] = []
+        # Pages that failed for a reason that may pass, read once more when the pool is gone.
+        again: list[WorkerTask] = []
         submitted = 0
-        cancelled = False
+        stopped = True
         try:
-            while (
-                submitted < len(tasks)
-                and len(pending) < self._max_in_flight
-                and not self._cancelled.is_set()
-            ):
-                task = tasks[submitted]
-                pending[executor.submit(run_pipeline_task, task)] = task
-                submitted += 1
-            while pending:
-                done, _ = wait(tuple(pending), timeout=0.05, return_when=FIRST_COMPLETED)
-                if self._cancelled.is_set():
-                    cancelled = True
-                    for future in pending:
-                        future.cancel()
-                    return WorkerBatchResult(tuple(results), True)
-                for future in done:
-                    task = pending.pop(future)
-                    try:
-                        result = future.result()
-                    except BrokenProcessPool:
-                        result = run_pipeline_task(task)
-                    except BaseException:  # noqa: BLE001  worker boundary must report every failure to the UI
-                        result = _run_again(task)
+            while pending or submitted < len(tasks):
+                while submitted < len(tasks) and len(pending) < self._max_in_flight:
                     if self._cancelled.is_set():
-                        cancelled = True
-                        for pending_future in pending:
-                            pending_future.cancel()
                         return WorkerBatchResult(tuple(results), True)
-                    if isinstance(result.result, Err):
-                        # Memory or a sharing conflict may pass; try once more, alone.
-                        result = run_pipeline_task(task)
-                    if isinstance(result.result, Err):
-                        for pending_future in pending:
-                            pending_future.cancel()
-                        return WorkerBatchResult(tuple(results), False, result.result)
-                    results.append(result)
-                    self._progress(progress, len(results), len(tasks), results, started)
-                while (
-                    submitted < len(tasks)
-                    and len(pending) < self._max_in_flight
-                    and not self._cancelled.is_set()
-                ):
                     task = tasks[submitted]
                     pending[executor.submit(run_pipeline_task, task)] = task
                     submitted += 1
-            return WorkerBatchResult(
-                tuple(sorted(results, key=lambda item: item.ordinal)), cancelled
-            )
-        except BrokenProcessPool:
-            retry_tasks = tuple(pending.values()) + tasks[submitted:]
-            for task in sorted(retry_tasks, key=lambda item: item.ordinal):
+                done, _ = wait(tuple(pending), timeout=0.05, return_when=FIRST_COMPLETED)
                 if self._cancelled.is_set():
-                    cancelled = True
-                    break
-                result = run_pipeline_task(task)
-                if isinstance(result.result, Err):
-                    return WorkerBatchResult(tuple(results), False, result.result)
-                results.append(result)
-                self._progress(progress, len(results), len(tasks), results, started)
-            return WorkerBatchResult(
-                tuple(sorted(results, key=lambda item: item.ordinal)), cancelled
-            )
+                    return WorkerBatchResult(tuple(results), True)
+                for future in done:
+                    task = pending[future]
+                    try:
+                        result = future.result()
+                    except BrokenProcessPool:
+                        raise
+                    except BaseException:  # noqa: BLE001  worker boundary must report every failure to the UI
+                        del pending[future]
+                        again.append(task)
+                        continue
+                    del pending[future]
+                    if _source_changed(result):
+                        assert isinstance(result.result, Err)
+                        return WorkerBatchResult(tuple(results), False, result.result)
+                    if _may_pass(result):
+                        again.append(task)
+                        continue
+                    results.append(result)
+                    self._progress(progress, len(results), len(tasks), results, started)
+            stopped = False
+        except BrokenProcessPool:
+            # A worker died; whatever is not read yet is read here.
+            again.extend(pending.values())
+            again.extend(tasks[submitted:])
+            stopped = False
         finally:
-            try:
-                executor.shutdown(wait=not cancelled, cancel_futures=cancelled)
-            except TypeError:
-                executor.shutdown(wait=not cancelled)
+            for future in pending:
+                future.cancel()
+            executor.shutdown(wait=not stopped, cancel_futures=stopped)
+        # The workers have exited and given their memory back.
+        for task in sorted(again, key=lambda item: item.ordinal):
+            if self._cancelled.is_set():
+                return WorkerBatchResult(tuple(results), True)
+            result = _run_again(task)
+            if isinstance(result.result, Err):
+                return WorkerBatchResult(tuple(results), False, result.result)
+            results.append(result)
+            self._progress(progress, len(results), len(tasks), results, started)
+        return WorkerBatchResult(tuple(sorted(results, key=lambda item: item.ordinal)), False)
 
     @staticmethod
     def _progress(
@@ -227,6 +211,21 @@ class ScanWorker:
         remaining = total - completed
         eta_ms = int(elapsed_ms * remaining / completed) if completed else None
         callback(ScanProgress(completed - failures, total, failures, elapsed_ms, eta_ms))
+
+
+def _source_changed(result: WorkerResult) -> bool:
+    """The PDF is no longer the file the scan started with: reading on cannot help."""
+    return isinstance(result.result, Err) and any(
+        error.code == "SCAN_SOURCE_CHANGED" for error in result.result.errors
+    )
+
+
+def _may_pass(result: WorkerResult) -> bool:
+    """Whether a failure can come from the moment (memory, a sharing conflict), not the page."""
+    outcome = result.result
+    if isinstance(outcome, PipelineFailure):
+        return all(error.code != "FORM_NOT_FOUND" for error in outcome.failure.errors)
+    return isinstance(outcome, Err)
 
 
 def _run_again(task: WorkerTask) -> WorkerResult:

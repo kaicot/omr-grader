@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
-from hashlib import sha256
+from hashlib import file_digest, sha256
 from importlib import import_module
 from math import ceil, isfinite
 from pathlib import Path
@@ -148,7 +148,38 @@ def _close_document(document: _PdfiumDocument) -> Exception | None:
     return None
 
 
-def _open_pdf(payload: bytes) -> Result[_PdfiumDocument]:
+def _source_identity(path: Path) -> tuple[str, int, int]:
+    status = path.stat()
+    return str(path), status.st_size, status.st_mtime_ns
+
+
+# The source this process last hashed: a worker reads many pages of one PDF, and hashing a large
+# file again for every page took longer than rendering it.
+_hashed_source: tuple[tuple[str, int, int], str] | None = None
+
+
+def _source_digest(path: Path) -> Result[tuple[tuple[str, int, int], str]]:
+    """The file's identity and SHA-256, hashed again only when its size or time changed."""
+    global _hashed_source
+    try:
+        if not path.is_file():
+            return _error("PDF_SOURCE_INVALID", "PDF source is not a regular file")
+        identity = _source_identity(path)
+        if identity[1] > MAX_PDF_SOURCE_BYTES:
+            return _error("INPUT_FILE_BYTES_QUOTA", "PDF source byte quota exceeded")
+        if _hashed_source is not None and _hashed_source[0] == identity:
+            return Ok(_hashed_source)
+        with path.open("rb") as stream:
+            digest = file_digest(stream, "sha256").hexdigest()
+        if _source_identity(path) != identity:
+            return _error("PDF_SOURCE_UNREADABLE", "PDF source changed while reading")
+    except (OSError, MemoryError) as exc:
+        return _error("PDF_SOURCE_UNREADABLE", str(exc))
+    _hashed_source = (identity, digest)
+    return Ok(_hashed_source)
+
+
+def _open_pdf(payload: bytes | str) -> Result[_PdfiumDocument]:
     document: _PdfiumDocument | None = None
     try:
         document = _pdfium.PdfDocument(payload)
@@ -265,7 +296,7 @@ def _render_page(pdf_input: PdfInput, page: _PdfiumPage) -> Result[RenderedPdfPa
         page.close()
 
 
-def _render_pdf_page_from_source(pdf_input: PdfInput, payload: bytes) -> Result[RenderedPdfPage]:
+def _render_pdf_page_from_source(pdf_input: PdfInput, payload: bytes | str) -> Result[RenderedPdfPage]:
     document_result = _open_pdf(payload)
     if isinstance(document_result, Err):
         return document_result
@@ -291,15 +322,24 @@ def _render_pdf_page_from_source(pdf_input: PdfInput, payload: bytes) -> Result[
 
 
 def render_pdf_page(pdf_input: PdfInput) -> Result[RenderedPdfPage]:
-    """Render exactly one authenticated source page at 300 DPI."""
+    """Render exactly one authenticated source page at 300 DPI.
+
+    PDFium reads the page from the file, so the whole PDF is never held in memory.
+    """
     if not isinstance(pdf_input, PdfInput):
         return _error("INVALID_PDF_INPUT", "pdf_input must be PdfInput")
-    source = _read_source(pdf_input.source_path)
+    source = _source_digest(pdf_input.source_path)
     if isinstance(source, Err):
         return source
-    if sha256(source.value).hexdigest() != pdf_input.source_sha256:
+    identity, digest = source.value
+    if digest != pdf_input.source_sha256:
         return _error("SCAN_SOURCE_CHANGED", "source content changed after enumeration")
-    return _render_pdf_page_from_source(pdf_input, source.value)
+    rendered = _render_pdf_page_from_source(pdf_input, str(pdf_input.source_path))
+    try:
+        unchanged = _source_identity(pdf_input.source_path) == identity
+    except OSError:
+        unchanged = False
+    return rendered if unchanged else _error("SCAN_SOURCE_CHANGED", "source changed while reading")
 
 
 def render_pdf_pages(inputs: tuple[PdfInput, ...]) -> Iterator[Result[RenderedPdfPage]]:
