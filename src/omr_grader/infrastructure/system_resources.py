@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import ctypes
+import multiprocessing
 import os
+import threading
 
 _GIB = 1024**3
 
@@ -40,6 +42,23 @@ def available_memory_bytes() -> int | None:
     return int(min(status.available_physical, status.available_page_file))
 
 
+def exit_with_parent() -> None:
+    """Pool initializer: a worker ends when the program does, even if it was killed.
+
+    A worker waiting for its next page never learns that a killed program is gone, and would
+    stay in memory until Windows restarts.
+    """
+    parent = multiprocessing.parent_process()
+    if parent is None:
+        return
+
+    def watch() -> None:
+        parent.join()
+        os._exit(1)
+
+    threading.Thread(target=watch, name="exit-with-parent", daemon=True).start()
+
+
 def pages_at_once(threads: int, available_memory: int | None) -> int:
     """How many pages to read at the same time on this PC.
 
@@ -52,4 +71,4 @@ def pages_at_once(threads: int, available_memory: int | None) -> int:
     return 6 if threads >= 10 and roomy else 4
 
 
-__all__ = ["available_memory_bytes", "cpu_threads", "pages_at_once"]
+__all__ = ["available_memory_bytes", "cpu_threads", "exit_with_parent", "pages_at_once"]

@@ -7,9 +7,17 @@ from uuid import uuid4
 
 from openpyxl import load_workbook
 
-from omr_grader.application.dto import FinalizeCommand, RegradeCommand, ScanCommand, ScanSource
+from omr_grader.application.dto import (
+    FinalizeCommand,
+    RegradeCommand,
+    ResponseBookRequest,
+    ScanCommand,
+    ScanSource,
+)
+from omr_grader.application.response_import_use_case import ResponseImportUseCase
 from omr_grader.domain.enums import ExamTerm
 from omr_grader.domain.errors import Err, Ok
+from omr_grader.infrastructure.grading_runtime import ResponseImportCommitCoordinator
 from omr_grader.infrastructure.profile_store import ProfileStore
 from omr_grader.infrastructure.roster_history import (
     EXAM_ROSTER_PREFIX,
@@ -18,6 +26,8 @@ from omr_grader.infrastructure.roster_history import (
 )
 from omr_grader.infrastructure.scan_runtime import ScanRuntime, bind_scan_runtime
 from omr_grader.infrastructure.session_store import SessionStore
+from omr_grader.workbooks.answer_key import import_answer_key
+from omr_grader.workbooks.schemas import RESPONSE_SHEET_NAME
 from omr_grader.workbooks.score_book import COMPARISON_SHEET_NAME
 from tests.integration import test_student_id_fix as _id_fix
 from tests.integration.test_student_id_fix import (
@@ -85,6 +95,26 @@ def test_the_comparison_lists_changed_students_and_goes_with_the_next_book(schoo
     done = school.grading().finalize(FinalizeCommand(session_id, revision, uuid4().hex))
     assert isinstance(done, Ok)
     assert COMPARISON_SHEET_NAME not in _score_book(school, session_id).sheetnames
+
+
+def test_a_book_with_the_comparison_can_be_used_again(school: _School, tmp_path) -> None:
+    session_id, revision = school.scan("part2", (OTHER,))
+    revision, _ = _regrade(school, session_id, revision, str(school.inputs / "key.xlsx"))
+    wider = _key(school, "wider", q1=f"{_ANSWERS[1]}또는{_ANSWERS[1] % 5 + 1}", q2="13", q3="전원")
+    _regrade(school, session_id, revision, wider)
+    (path,) = school.folder(session_id).glob("*_채점결과_*.xlsx")
+    copy = tmp_path / "result.xlsx"
+    copy.write_bytes(path.read_bytes())
+    assert COMPARISON_SHEET_NAME in load_workbook(copy).sheetnames
+
+    key, again = import_answer_key(wider, "정답표"), import_answer_key(str(copy), "정답표")
+    assert isinstance(key, Ok) and isinstance(again, Ok), again
+    assert again.value.entries == key.value.entries
+    importer = ResponseImportUseCase(ResponseImportCommitCoordinator(SessionStore(school.paths)))
+    started = importer.validate_response_book(
+        ResponseBookRequest(str(copy), RESPONSE_SHEET_NAME, "가져온 시험", 2026, ExamTerm.FIRST)
+    )
+    assert isinstance(started, Ok), started
 
 
 def test_a_key_change_that_moves_nobody_is_still_said(school: _School) -> None:

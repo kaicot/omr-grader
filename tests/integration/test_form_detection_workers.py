@@ -44,10 +44,33 @@ def test_workers_reach_the_same_decision_and_report_every_page(profiles, tmp_pat
     assert expected.value.profile_filename is not None
 
 
+def test_a_page_a_worker_could_not_read_is_read_again_alone(profiles, tmp_path, monkeypatch) -> None:
+    pdf = str(write_pdf(tmp_path / "scan.pdf", [reference_sheet().image] * 3))
+    expected = FormDetector(profiles).detect((pdf,))
+
+    class Starved:
+        def __init__(self, _count, **_):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return None
+
+        def map(self, function, items):
+            return [(None, None) if index else function(item) for index, item in enumerate(items)]
+
+    monkeypatch.setattr(form_detection, "ProcessPoolExecutor", Starved)
+
+    assert FormDetector(profiles, lambda: True).detect((pdf,)) == expected
+    assert expected.value.pages_checked == 3
+
+
 def test_detection_goes_on_alone_when_workers_cannot_start(profiles, tmp_path, monkeypatch) -> None:
     pdf = str(write_pdf(tmp_path / "scan.pdf", [reference_sheet().image] * 2))
 
-    def refuse(_count):
+    def refuse(_count, **_):
         raise OSError("no more processes")
 
     monkeypatch.setattr(form_detection, "ProcessPoolExecutor", refuse)

@@ -6,6 +6,7 @@ from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
+from functools import partial
 from threading import Event, Lock
 from time import monotonic
 from typing import Protocol
@@ -15,6 +16,7 @@ from omr_grader.domain.errors import Err, ErrorInfo
 from omr_grader.infrastructure.system_resources import (
     available_memory_bytes,
     cpu_threads,
+    exit_with_parent,
     pages_at_once,
 )
 from omr_grader.recognition.pipeline import (
@@ -84,7 +86,9 @@ class ScanWorker:
             max_in_flight = pages_at_once(cpu_threads(), available_memory_bytes())
         if type(max_in_flight) is not int or max_in_flight < 1:
             raise ValueError("max_in_flight must be a positive integer")
-        self._executor_factory = executor_factory or ProcessPoolExecutor
+        self._executor_factory = executor_factory or partial(
+            ProcessPoolExecutor, initializer=exit_with_parent
+        )
         self._max_in_flight = max_in_flight
         self._cancelled = Event()
         self._lock = Lock()

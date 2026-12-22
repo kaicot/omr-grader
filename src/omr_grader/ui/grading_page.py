@@ -207,6 +207,8 @@ class GradingPage(QWidget):
         identity = None if session is None else (session.session_id, session.revision)
         if identity != self._session_identity():
             self.clear_result_available()
+            # What was said about another exam or an earlier grading does not describe this one.
+            self._history_text = ""
         self._session = session
         self.session_label.setText(
             "연결된 시험 정보: 응답 결과를 먼저 준비하세요."

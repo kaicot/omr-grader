@@ -27,6 +27,7 @@ from omr_grader.infrastructure.profile_store import ProfileStore
 from omr_grader.infrastructure.system_resources import (
     available_memory_bytes,
     cpu_threads,
+    exit_with_parent,
     pages_at_once,
 )
 from omr_grader.ingestion.images import enumerate_image_folder, enumerate_image_paths
@@ -152,8 +153,8 @@ class FormDetector:
         if len(loaders) > 1 and self.parallel():
             at_once = min(len(loaders), pages_at_once(cpu_threads(), available_memory_bytes()))
             try:
-                with ProcessPoolExecutor(at_once) as pool:
-                    return self._detect(loaders, pool.map, progress)
+                with ProcessPoolExecutor(at_once, initializer=exit_with_parent) as pool:
+                    return self._detect(loaders, pool.map, progress, every_page=True)
             except Exception:  # noqa: BLE001  whatever stopped the workers, read here instead
                 logging.getLogger("omr_grader").info("form_detection_without_workers")
         return self._detect(loaders, map, progress)
@@ -163,11 +164,19 @@ class FormDetector:
         loaders: Sequence[_Loader],
         run: _Map,
         progress: Callable[[int, int], None] | None,
+        *,
+        every_page: bool = False,
     ) -> Result[FormDetection]:
-        """The same steps whether ``run`` is ``map`` or a process pool's ``map``."""
+        """The same steps whether ``run`` is ``map`` or a process pool's ``map``.
+
+        With ``every_page`` an unreadable page raises: a worker may only have lacked memory,
+        and a decision on fewer pages could differ.
+        """
         pages: list[NDArray[np.uint8]] = []
         found: list[tuple[NDArray[np.uint8], FormLayout]] = []
         for done, (gray, layout) in enumerate(run(_sample_page, loaders), 1):
+            if gray is None and every_page:
+                raise RuntimeError("a worker could not read a sample page")
             if gray is not None:
                 pages.append(gray)
                 if layout is not None:
