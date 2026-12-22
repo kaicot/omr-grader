@@ -196,6 +196,16 @@ def test_running_it_again_skips_what_is_already_there(tmp_path):
     new = _Install(tmp_path / "new")
     first = import_previous_install(str(old.paths.root), new.paths, new.store)
     assert isinstance(first, Ok) and first.value.exams == 1
+    # The carried-over backup record compares revisions, so they must survive the import.
+    revisions = [
+        [
+            (pointer["session_id"], pointer["revision"])
+            for path in sorted(root.glob("*/CURRENT.json"))
+            for pointer in [json.loads(path.read_text(encoding="utf-8"))]
+        ]
+        for root in (old.paths.data_dir, new.paths.data_dir)
+    ]
+    assert revisions[0] and revisions[0] == revisions[1]
 
     again = import_previous_install(str(old.paths.root), new.paths, new.store)
 

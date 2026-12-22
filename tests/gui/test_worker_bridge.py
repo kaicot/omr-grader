@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass
 from threading import Event
 from time import sleep
 from types import MappingProxyType
 
+import pytest
 from PySide6.QtCore import QObject
 
 from omr_grader.application.dto import SessionCreateResult
@@ -13,6 +15,26 @@ from omr_grader.domain.errors import Err, ErrorInfo, Ok
 from omr_grader.ui.app_controller import AppController, ServicePorts
 from omr_grader.ui.main_window import MainWindow
 from omr_grader.ui.worker_bridge import WorkerBridge, WorkerError, WorkerLifecycle
+
+
+@pytest.fixture(autouse=True)
+def _threads_finish_with_the_test(qtbot, monkeypatch):
+    """Keep every bridge until it is done: Qt aborts when a running thread is dropped.
+
+    The program keeps its bridges; a test ends as soon as it has its result.
+    """
+    made: list[WorkerBridge] = []
+    create = WorkerBridge.__init__
+
+    def remember(self, *args, **kwargs):
+        create(self, *args, **kwargs)
+        made.append(self)
+
+    monkeypatch.setattr(WorkerBridge, "__init__", remember)
+    yield
+    for bridge in made:
+        with contextlib.suppress(RuntimeError):  # already deleted by the test itself
+            qtbot.waitUntil(lambda bridge=bridge: not bridge.active)
 
 
 def test_success_emits_one_terminal(qtbot):

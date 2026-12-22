@@ -73,6 +73,8 @@ def main() -> int:
     started = time.monotonic()
     totals: dict[str, int] = {}
     failed = False
+    # Batches whose process died without a result: their tests are missing from the totals.
+    crashed: list[list[str]] = []
     timings: list[tuple[float, str]] = []
     with (
         tempfile.TemporaryDirectory(prefix="omr-tests-", ignore_cleanup_errors=True) as folder,
@@ -90,10 +92,15 @@ def main() -> int:
             # 5: every test of these files was deselected or none was collected.
             if code not in (0, 5):
                 failed = True
+                if not summary:
+                    crashed.append(files)
                 print(f"--- FAILED {' '.join(files)}\n{output[-6000:]}", flush=True)
     for seconds, name in sorted(timings, reverse=True)[:5]:
         print(f"{seconds:6.1f}s {name}")
     print(f"{totals} in {time.monotonic() - started:.0f}s with {jobs} processes")
+    if crashed:
+        print(f"INCOMPLETE: {len(crashed)} batch(es) died, starting with {crashed[0][0]}")
+    print("FAILED" if failed else "ALL PASSED")
     return int(failed)
 
 
