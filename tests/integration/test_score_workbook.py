@@ -15,6 +15,7 @@ from omr_grader.domain.enums import (
     SourceKind,
     StudentIdStatus,
 )
+from omr_grader.domain.exam_statistics import DISCRIMINATION_BANDS, DISCRIMINATION_CAUTIONS
 from omr_grader.domain.grading import score_effective
 from omr_grader.domain.models import (
     AnswerKeyEntry,
@@ -490,6 +491,11 @@ def test_score_and_final_books_explain_the_colors_on_a_legend_sheet(tmp_path, wr
         "전원",
         "1 또는 3",
         "회색 글씨",
+        None,
+        "변별도 읽는 법",
+        *(band for band, _ in DISCRIMINATION_BANDS),
+        *("주의" for _ in DISCRIMINATION_CAUTIONS),
+        "근거",
     ]
     assert "적힌 번호만 골랐으면 정답" in rows[6][1]
     assert "미응시" in rows[7][1] and "순번은 있고" in rows[7][1]

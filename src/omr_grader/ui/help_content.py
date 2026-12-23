@@ -8,6 +8,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from omr_grader.domain.exam_statistics import (
+    DISCRIMINATION_BANDS,
+    DISCRIMINATION_CAUTIONS,
+    DISCRIMINATION_MEANING,
+    DISCRIMINATION_SOURCE,
+)
 from omr_grader.ui.theme import Theme, tokens_for
 
 GITHUB_URL = "https://github.com/kaicot/omr-grader"
@@ -363,7 +369,7 @@ def _results() -> str:
                     "<b>문항 분석</b>",
                     "문항별 정답률 · 보기별 선택 수 · 무응답 · 변별도. 정답률 30% 미만, 정답보다 많이"
                     " 고른 오답 보기, 변별도 0 이하인 문항을 노랗게 칠해 정답 오류나 애매한 문항을"
-                    " 찾게 돕습니다. 응시자가 10명 미만이면 변별도는 비웁니다.",
+                    " 찾게 돕습니다. 응시자가 10명 미만이면 변별도는 비웁니다(읽는 법은 아래).",
                 ),
                 ("<b>응답원본</b>", "판독한 답 그대로. 답을 고칠 때 쓰는 탭입니다."),
                 (
@@ -376,9 +382,13 @@ def _results() -> str:
                     "<b>재채점 비교</b>",
                     "다시 채점해 달라진 것이 있을 때만: 바뀐 정답, 점수 · 석차가 바뀐 학생의 이전 값과 새 값.",
                 ),
-                ("<b>색 설명</b>", "엑셀 안 색의 뜻."),
+                ("<b>색 설명</b>", "엑셀 안 색의 뜻과 변별도 읽는 법."),
             ),
         )
+        + "<h3>변별도 읽는 법</h3>"
+        + f"<p>{DISCRIMINATION_MEANING}. 예: 상위 학생의 89%, 하위 학생의 33%가 맞혔으면 0.56입니다.</p>"
+        + _grid(("변별도", "뜻"), DISCRIMINATION_BANDS)
+        + _tip(f"{'. '.join(DISCRIMINATION_CAUTIONS)}. {DISCRIMINATION_SOURCE}.")
         + "<h3>색의 뜻</h3>"
         + _grid(
             ("색", "뜻"),

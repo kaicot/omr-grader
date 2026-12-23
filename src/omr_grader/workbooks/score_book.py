@@ -23,7 +23,13 @@ from openpyxl.worksheet.worksheet import Worksheet
 from omr_grader.application.dto import ScoreResult, ScoreSet
 from omr_grader.domain.attendance import Attendance, absent_note, attendance
 from omr_grader.domain.enums import KeyQuestionStatus, StudentIdStatus
-from omr_grader.domain.exam_statistics import exam_statistics
+from omr_grader.domain.exam_statistics import (
+    DISCRIMINATION_BANDS,
+    DISCRIMINATION_CAUTIONS,
+    DISCRIMINATION_MEANING,
+    DISCRIMINATION_SOURCE,
+    exam_statistics,
+)
 from omr_grader.domain.grading import CORRECT, INCORRECT, REVIEW, question_outcomes
 from omr_grader.domain.models import (
     AnswerKeyEntry,
@@ -852,8 +858,7 @@ def _write_legend(workbook: Workbook) -> None:
     sheet.append(
         [
             "노랑 (문항 분석)",
-            "정답률 30% 미만, 정답보다 많이 고른 오답 보기, 변별도 0 이하(모두 맞힌 문항 제외)."
-            " 변별도 = 총점 상위 27% 정답률 - 하위 27% 정답률 (확인 필요가 있는 학생 제외, 응시자 10명 미만이면 비움)",
+            "정답률 30% 미만, 정답보다 많이 고른 오답 보기, 변별도 0 이하(모두 맞힌 문항 제외)",
         ]
     )
     sheet.append(["노랑 (판독 근거)", f"{_EVIDENCE_NOTE}. 0.10 미만이면 노랑, 학번·답을 직접 확인"])
@@ -876,6 +881,14 @@ def _write_legend(workbook: Workbook) -> None:
     _mark_wrong(sheet.cell(1, 1))
     for row in (2, 4, 5):
         mark_review(sheet.cell(row, 1))
+    sheet.append([])
+    sheet.append(["변별도 읽는 법", DISCRIMINATION_MEANING])
+    sheet.cell(sheet.max_row, 1).font = _HEADER_FONT
+    for band in DISCRIMINATION_BANDS:
+        sheet.append(band)
+    for caution in DISCRIMINATION_CAUTIONS:
+        sheet.append(["주의", caution])
+    sheet.append(["근거", DISCRIMINATION_SOURCE])
     sheet.column_dimensions["A"].width = 18
     sheet.column_dimensions["B"].width = 90
 

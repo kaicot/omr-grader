@@ -92,4 +92,35 @@ def _reliability(
     return float(Fraction(items, items - 1) * (1 - parts / total)), ""
 
 
-__all__ = ["ALPHA", "KR20", "MIN_RELIABILITY_STUDENTS", "ExamStatistics", "exam_statistics"]
+# How to read 변별도, for the workbook and the help alike.  Groups of 27%: Kelley (1939); bands: Ebel
+# (1965), rules of thumb from experience.
+DISCRIMINATION_MEANING = (
+    "총점 상위 27% 학생의 정답률 - 하위 27% 학생의 정답률. -1에서 1 사이이며, 클수록 잘한 학생과 못한"
+    " 학생을 잘 가름"
+)
+DISCRIMINATION_BANDS = (
+    ("0.40 이상", "아주 좋은 문항"),
+    ("0.30 ~ 0.39", "좋은 편"),
+    ("0.20 ~ 0.29", "쓸 수 있지만 손볼 여지가 있음"),
+    ("0.01 ~ 0.19", "고치거나 뺄지 검토"),
+    ("0 이하", "못한 학생이 같거나 더 많이 맞힘. 정답 오류나 애매한 문항인지 먼저 확인"),
+)
+DISCRIMINATION_CAUTIONS = (
+    "아주 쉽거나 아주 어려운 문항은 낮게 나오므로 정답률과 함께 볼 것",
+    "인원이 적으면 한 명 차이로 크게 바뀜 (24명이면 상위·하위가 6명씩이라 한 명에 0.17)",
+    "확인 필요가 남은 학생은 빼고 계산하며, 점수가 있는 학생이 10명 미만이면 비움",
+)
+DISCRIMINATION_SOURCE = "상위·하위 27%는 Kelley(1939), 구간은 Ebel(1965). 경험에서 나온 어림 기준임"
+
+
+__all__ = [
+    "ALPHA",
+    "DISCRIMINATION_BANDS",
+    "DISCRIMINATION_CAUTIONS",
+    "DISCRIMINATION_MEANING",
+    "DISCRIMINATION_SOURCE",
+    "KR20",
+    "MIN_RELIABILITY_STUDENTS",
+    "ExamStatistics",
+    "exam_statistics",
+]

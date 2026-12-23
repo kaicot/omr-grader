@@ -14,8 +14,15 @@ from tests.unit.test_response_book import YELLOW, _painted, _uncertain
 
 from omr_grader.application.dto import ScoreInput
 from omr_grader.domain.enums import CellStatus, StudentIdStatus
+from omr_grader.domain.exam_statistics import (
+    DISCRIMINATION_BANDS,
+    DISCRIMINATION_CAUTIONS,
+    DISCRIMINATION_MEANING,
+    DISCRIMINATION_SOURCE,
+)
 from omr_grader.domain.grading import score_effective
 from omr_grader.domain.models import CellEvidence
+from omr_grader.ui.help_content import help_html
 from omr_grader.workbooks.answer_key import answer_key_rows
 from omr_grader.workbooks.schemas import RESPONSE_SHEET_NAME
 from omr_grader.workbooks.score_book import (
@@ -371,5 +378,20 @@ def test_legend_explains_the_new_sheets(tmp_path):
         "상위 27%",
         "가장 진한 칸과 두 번째 칸의 차이, 작을수록 판독이 애매함",
         "정답표의 '전원' = 모든 학생 정답 처리",
+        "클수록 잘한 학생과 못한 학생을 잘 가름",
+        "0.40 이상",
+        "정답 오류나 애매한 문항인지 먼저 확인",
+        "Ebel(1965)",
     ):
         assert phrase in text
+
+
+def test_the_help_reads_discrimination_with_the_same_words_as_the_workbook():
+    page = help_html("4.11.1", "제작자")
+    for text in (
+        DISCRIMINATION_MEANING,
+        DISCRIMINATION_SOURCE,
+        *DISCRIMINATION_CAUTIONS,
+        *(cell for band in DISCRIMINATION_BANDS for cell in band),
+    ):
+        assert text in page
